@@ -3,7 +3,6 @@
 // 用真实的 Navigator push/pop 与真实滚动控制器验证,不直接调私有回调。
 
 import 'package:dsh_app/state/chat_state.dart';
-import 'package:dsh_app/state/thinking_fullscreen_state.dart';
 import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/thinking_fullscreen_page.dart';
@@ -11,7 +10,6 @@ import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -205,8 +203,9 @@ void main() {
     expect(caught, isTrue, reason: '位置恢复断言必须能拦住退出回块顶的回归');
   });
 
-  // 损坏实现探针：写坏 provider 的显示文本模拟"发布失效→全屏停在旧值"这一
-  // 真实回归表现，确认文本更新断言会红。只在测试内制造不一致，实现代码零改动。
+  // 损坏实现探针：让会话原文回退到旧值，全屏正文随之停在旧值，模拟"正文没
+  // 跟着会话原文走"这一真实回归表现，确认文本更新断言会红。只在测试内制造
+  // 不一致，实现代码零改动。
   testWidgets('损坏探针：文本更新断言拦得住全屏停在旧值', (tester) async {
     final reasoning = _reasoning(1, 30);
     final harness = await _mount(tester, _state([
@@ -224,10 +223,10 @@ void main() {
     // 基线：正常流程下正文已更新到 grown。
     expect(tester.widget<MarkdownBody>(body).text, grown.trim());
 
-    // 模拟坏实现：发布失效，provider 里仍是旧文本，全屏页停回旧值。
-    ProviderScope.containerOf(tester.element(_fullscreen))
-        .read(thinkingFullscreenProvider.notifier)
-        .publish('m1.0', reasoning.trim(), false);
+    // 模拟坏实现：会话原文回退，正文停回旧值而非跟着增长。
+    harness.controllers['s1']!.emit(_state([
+      assistant(1, '', reasoning: reasoning, rowKey: 'm1.0', streaming: true),
+    ], running: true));
     await pumpFrames(tester, 8);
 
     var caught = false;
