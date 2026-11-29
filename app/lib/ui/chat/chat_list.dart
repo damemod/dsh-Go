@@ -38,6 +38,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../update/update_sheet.dart' show checkForUpdates;
 import 'chat_rows.dart';
+import 'viewport_pinned_scope.dart';
 import 'chat_rows_cache.dart';
 import 'media/media_paths.dart';
 import 'composer_toast.dart';
@@ -213,7 +214,18 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   }
 
   /// 视口贴在底部(决定流式时是否跟随)。
-  bool _pinned = true;
+  ///
+  /// 赋值统一走 setter,同步到 [_pinnedNotifier] 供子树里的思考块读;
+  /// 值没变就不通知,滚动里贴底状态频繁重算也不会让依赖者反复重建。
+  bool _pinnedValue = true;
+  final ValueNotifier<bool> _pinnedNotifier = ValueNotifier<bool>(true);
+
+  bool get _pinned => _pinnedValue;
+  set _pinned(bool value) {
+    if (_pinnedValue == value) return;
+    _pinnedValue = value;
+    _pinnedNotifier.value = value;
+  }
 
   /// 手指刚点过列表里的东西(展开一组工具、一段思考):这之后行自己长高
   /// 不算"新内容",不去追底,点开的标题留在原处。新数据到来或开始拖动时
@@ -427,6 +439,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _scroll.dispose();
     _showJump.dispose();
     _hasNew.dispose();
+    _pinnedNotifier.dispose();
     super.dispose();
   }
 
@@ -519,10 +532,12 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   }
 
   void _resumeFollow() {
-    if (!_followWaiting || _userHasList) return;
+    // 手指刚点开一组工具或一段思考时 _held 仍置着:这之后行自己长高不算
+    // "新内容",松手不该追底,否则展开的标题会被拽到屏幕底部。拖动产生的
+    // UserScrollNotification 已经清过 _held,所以拖动的恢复不受影响。
+    if (!_followWaiting || _userHasList || _held) return;
     _followWaiting = false;
     if (!_pinned) return;
-    _held = false;
     _follow();
   }
 
@@ -1012,7 +1027,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     ref.listen(chatRevealProvider, (_, reveal) {
       if (reveal?.sessionId == widget.sessionId) jumpToBottom();
     });
-    return MarkdownImageScope(
+    final list = MarkdownImageScope(
       sessionId: widget.sessionId,
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -1111,6 +1126,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
         },
       ),
     );
+    return ChatViewportPinned(notifier: _pinnedNotifier, child: list);
   }
 
   Widget _buildRow(int index, {({BuildContext context, int slot})? forward}) {
