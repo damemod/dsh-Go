@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/cot_translation_state.dart';
 import '../../../state/sessions_state.dart';
+import '../../../state/thinking_fullscreen_state.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/pressable.dart';
 import '../../common/smooth_size.dart';
@@ -22,6 +23,7 @@ import '../../fx/orbs/thinking_orb.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../render/markdown_body.dart';
+import '../thinking_fullscreen_page.dart';
 import '../viewport_pinned_scope.dart';
 import 'stream_pacer.dart';
 import 'stream_row.dart';
@@ -60,9 +62,14 @@ class ThinkingPill extends StatefulWidget {
     this.streaming = false,
     this.growIn = false,
     this.meta,
+    this.blockId,
   });
 
   final String reasoning;
+
+  /// 逐块标识:全屏查看用它存取块内滚动位置与当前显示文本。未传(酒馆等场景)
+  /// 时全屏入口不出现,行为与从前一致。
+  final String? blockId;
 
   /// Shown after the label, as a role-play shows how long it has thought.
   final Widget? meta;
@@ -100,6 +107,16 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// scope 时为 null,轮末行为照旧。
   ValueNotifier<bool>? _pinnedNotifier;
 
+  /// 展开全文的块内滚动位置。全屏查看进出时在这里存取 offset,块重建也不丢。
+  final _scrollController = ScrollController(keepScrollOffset: false);
+
+  /// 全屏查看页正开着:期间冻结思考完成时的收起,退出后恢复展开态与块内位置。
+  bool _frozen = false;
+
+  /// 读写全屏临时状态的容器。golden 测试没有 ProviderScope 时为 null,
+  /// 全屏入口不出现,行为不变。
+  ProviderContainer? _container;
+
   /// Reasoning can grow while all four inputs to the header stay the same.
   (bool, bool, String, Widget?)? _headerInputs;
   late Widget _header;
@@ -130,14 +147,30 @@ class _ThinkingPillState extends State<ThinkingPill> {
     // 正在读。记为推迟,回到底部后再看该不该补收(见 [_onPinnedChanged])。
     // 收起态本来就没东西可收,幂等跳过。贴底/离底不在这里判定:离底时视口
     // 零位移由外层 _FollowPhysics 的闸负责,与块类型无关。
-    if (oldWidget.streaming && !widget.streaming && _expanded) {
+    if (oldWidget.streaming && !widget.streaming && _expanded && !_frozen) {
       _deferredClose = true;
+    }
+    // 全屏页开着且原文继续增长:把当前显示文本推给全屏页,让它跟着更新;
+    // 文本没变就不通知,滚动位置不受影响。
+    if (_frozen && widget.reasoning != oldWidget.reasoning) {
+      final id = widget.blockId;
+      final container = _container;
+      if (id != null && container != null) {
+        container.read(thinkingFullscreenProvider.notifier).publish(id, _displayText(), _displayTranslated());
+      }
     }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // 全屏临时状态的容器:没有 ProviderScope 时为 null。这里只取一次,
+    // 供正文发布显示文本与打开全屏页用。
+    try {
+      _container = ProviderScope.containerOf(context, listen: false);
+    } on StateError {
+      _container = null;
+    }
     // 只取广播源、不建立重建依赖:贴底翻转很频繁,靠监听器定点通知即可,
     // 静止的展开块不因此重建。
     final scope =
@@ -172,8 +205,56 @@ class _ThinkingPillState extends State<ThinkingPill> {
   @override
   void dispose() {
     _pinnedNotifier?.removeListener(_onPinnedChanged);
+    _scrollController.dispose();
     _translation.dispose();
     super.dispose();
+  }
+
+  /// 展开区当前显示的正文:译文开着且没失败时是译文,否则原文。
+  String _displayText() {
+    final controller = _translation.controller;
+    return _translation.showTranslation && controller != null && !controller.failed
+        ? controller.text.trim()
+        : widget.reasoning.trim();
+  }
+
+  bool _displayTranslated() {
+    final controller = _translation.controller;
+    return _translation.showTranslation && controller != null && !controller.failed;
+  }
+
+  /// 打开全屏查看:记下块内位置和当前显示文本,期间冻结思考完成时的收起;
+  /// 退出后按返回的位置恢复块内滚动,并解冻。
+  Future<void> _openFullscreen() async {
+    final container = _container;
+    final id = widget.blockId;
+    if (container == null || id == null || !mounted) return;
+    final notifier = container.read(thinkingFullscreenProvider.notifier);
+    final text = _displayText();
+    final translated = _displayTranslated();
+    final offset = _scrollController.hasClients ? _scrollController.offset : 0.0;
+    notifier
+      ..publish(id, text, translated)
+      ..remember(id, offset);
+    setState(() => _frozen = true);
+    await Navigator.of(context).push<void>(
+      ThinkingFullscreenPage.route(
+        blockId: id,
+        title: context.l10n.chatThinking,
+        initialText: text,
+        initialOffset: offset,
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _frozen = false);
+    // 全屏页滚动时把位置写回 provider,这里统一读回:顶部返回键和系统返回键
+    // 走同一条路径,块若在此期间被重建也能按标识恢复。
+    final returned = container.read(thinkingFullscreenProvider).offsetOf(id);
+    if (returned == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      _scrollController.jumpTo(returned.clamp(0.0, _scrollController.position.maxScrollExtent));
+    });
   }
 
   Widget _buildHeader(BuildContext context, String preview) {
@@ -222,6 +303,18 @@ class _ThinkingPillState extends State<ThinkingPill> {
         ] else
           const Spacer(),
         const SizedBox(width: 4),
+        if (_expanded && widget.blockId != null && _container != null)
+          Semantics(
+            button: true,
+            label: l10n.activityStepFullScreen,
+            child: GestureDetector(
+              onTap: _openFullscreen,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Icon(AppIcons.openExternal, size: 16, color: DshColors.of(context).textTertiary),
+              ),
+            ),
+          ),
         StreamChevron(open: _expanded),
       ],
     );
@@ -274,7 +367,9 @@ class _ThinkingPillState extends State<ThinkingPill> {
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             // 展开全文限高、内部可滚:再长的思考也不把视口撑爆。只夹展开态,
             // 实时窗口照旧按行瞬长、不做限高(那一段本来就越短越清楚)。
-            child: _expanded ? _ScrollCapped(child: reasoningBody()) : reasoningBody(),
+            child: _expanded
+                ? _ScrollCapped(controller: _scrollController, child: reasoningBody())
+                : reasoningBody(),
           ),
         ),
       );
@@ -299,8 +394,9 @@ class _ThinkingPillState extends State<ThinkingPill> {
 /// 用户已裁决 chaining 暂定不做,超长块优先靠限高本身解决。外层两个监听首行
 /// `if (n.depth != 0) return false` 也会丢掉块内冒泡,这里保持纯限高内滚。
 class _ScrollCapped extends StatelessWidget {
-  const _ScrollCapped({required this.child});
+  const _ScrollCapped({required this.controller, required this.child});
 
+  final ScrollController controller;
   final Widget child;
 
   @override
@@ -308,7 +404,7 @@ class _ScrollCapped extends StatelessWidget {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.5;
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
-      child: SingleChildScrollView(padding: const EdgeInsets.only(right: 2), child: child),
+      child: SingleChildScrollView(controller: controller, padding: const EdgeInsets.only(right: 2), child: child),
     );
   }
 }
