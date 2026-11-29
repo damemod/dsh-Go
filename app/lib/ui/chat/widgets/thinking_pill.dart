@@ -22,6 +22,7 @@ import '../../fx/orbs/thinking_orb.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../render/markdown_body.dart';
+import '../viewport_pinned_scope.dart';
 import 'stream_pacer.dart';
 import 'stream_row.dart';
 
@@ -92,6 +93,13 @@ String _firstLine(String text) {
 class _ThinkingPillState extends State<ThinkingPill> {
   bool _expanded = false;
 
+  /// 轮末用户正展开阅读而推迟的收起;回到底部后补收,清楚标记为幂等。
+  bool _deferredClose = false;
+
+  /// 广播的贴底状态源:回底(false→true)触发[补全推迟的收起]。没有这层
+  /// scope 时为 null,轮末行为照旧。
+  ValueNotifier<bool>? _pinnedNotifier;
+
   /// Reasoning can grow while all four inputs to the header stay the same.
   (bool, bool, String, Widget?)? _headerInputs;
   late Widget _header;
@@ -118,12 +126,52 @@ class _ThinkingPillState extends State<ThinkingPill> {
   @override
   void didUpdateWidget(ThinkingPill oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 一轮结束:过程收进摘要,亲手展开的全文也不留在外面。
-    if (oldWidget.streaming && !widget.streaming) _expanded = false;
+    // 一轮结束:过程收进摘要。用户亲手展开的全文不在这一刻硬收 —— 他可能
+    // 正在读。记为推迟,回到底部后再看该不该补收(见 [_onPinnedChanged])。
+    // 收起态本来就没东西可收,幂等跳过。贴底/离底不在这里判定:离底时视口
+    // 零位移由外层 _FollowPhysics 的闸负责,与块类型无关。
+    if (oldWidget.streaming && !widget.streaming && _expanded) {
+      _deferredClose = true;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 只取广播源、不建立重建依赖:贴底翻转很频繁,靠监听器定点通知即可,
+    // 静止的展开块不因此重建。
+    final scope =
+        context.getElementForInheritedWidgetOfExactType<ChatViewportPinned>()?.widget as ChatViewportPinned?;
+    final notifier = scope?.notifier;
+    if (identical(notifier, _pinnedNotifier)) return;
+    _pinnedNotifier?.removeListener(_onPinnedChanged);
+    _pinnedNotifier = notifier;
+    _pinnedNotifier?.addListener(_onPinnedChanged);
+  }
+
+  /// 回到底部(false→true)复查点:把推迟的收起归一。仍在展开说明用户在读,
+  /// 继续推迟,等展开态消失;已收起则标记清掉(幂等,块已是收起态无需重建)。
+  void _onPinnedChanged() {
+    if (!(_pinnedNotifier?.value ?? true)) return;
+    if (!_deferredClose || _expanded) return;
+    _deferredClose = false;
+  }
+
+  /// 用户点头部或正文手动切换展开态。手动收起也算完成了推迟的收起。
+  void _toggleExpanded() {
+    setState(() => _expanded = !_expanded);
+    if (!_expanded) _deferredClose = false;
+  }
+
+  /// 点正文收起:同手动收起,顺带归一推迟标记。
+  void _collapseExpanded() {
+    setState(() => _expanded = false);
+    _deferredClose = false;
   }
 
   @override
   void dispose() {
+    _pinnedNotifier?.removeListener(_onPinnedChanged);
     _translation.dispose();
     super.dispose();
   }
@@ -181,7 +229,7 @@ class _ThinkingPillState extends State<ThinkingPill> {
     return Semantics(
       button: true,
       expanded: _expanded,
-      child: StreamRowFrame(onTap: () => setState(() => _expanded = !_expanded), child: header),
+      child: StreamRowFrame(onTap: _toggleExpanded, child: header),
     );
   }
 
@@ -200,16 +248,15 @@ class _ThinkingPillState extends State<ThinkingPill> {
       if (!_expanded) return ThinkingTicker(text: widget.reasoning);
       // 展开后,点正文本身和点头部一样收起。只在展开态挂这层手势:实时窗口
       // 还要能长按选字/随列表滚动,不该多一个点击目标。
-      void collapse() => setState(() => _expanded = false);
       return _hasProviderScope(context)
           ? _TranslatableReasoning(
               text: widget.reasoning.trim(),
               active: active,
               holder: _translation,
-              onBodyTap: collapse,
+              onBodyTap: _collapseExpanded,
             )
           : _CollapsibleReasoningBody(
-              onCollapse: collapse,
+              onCollapse: _collapseExpanded,
               child: MarkdownBody(text: widget.reasoning.trim(), streaming: active, secondary: true, selectable: false),
             );
     }
@@ -223,7 +270,12 @@ class _ThinkingPillState extends State<ThinkingPill> {
         duration: active && !_expanded ? Duration.zero : AppMotion.of(context, AppMotion.quick),
         alignment: AlignmentDirectional.topCenter,
         child: StreamThread(
-          child: Padding(padding: const EdgeInsets.only(top: 4, bottom: 8), child: reasoningBody()),
+          child: Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            // 展开全文限高、内部可滚:再长的思考也不把视口撑爆。只夹展开态,
+            // 实时窗口照旧按行瞬长、不做限高(那一段本来就越短越清楚)。
+            child: _expanded ? _ScrollCapped(child: reasoningBody()) : reasoningBody(),
+          ),
         ),
       );
     }
@@ -236,6 +288,27 @@ class _ThinkingPillState extends State<ThinkingPill> {
         // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。
         ExpandReveal(open: open && !_windowHeld, child: _body ?? const SizedBox.shrink()),
       ],
+    );
+  }
+}
+
+/// 展开全文的限高内滚:超过约半屏就在块内滚,外层列表不动。只夹展开态,
+/// 实时窗口不经过这里。
+///
+/// 刻意**不**接滚动越界传递(外层 OverscrollForwarder 那种到头 jumpTo 外层):
+/// 用户已裁决 chaining 暂定不做,超长块优先靠限高本身解决。外层两个监听首行
+/// `if (n.depth != 0) return false` 也会丢掉块内冒泡,这里保持纯限高内滚。
+class _ScrollCapped extends StatelessWidget {
+  const _ScrollCapped({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.5;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: SingleChildScrollView(padding: const EdgeInsets.only(right: 2), child: child),
     );
   }
 }
