@@ -176,14 +176,19 @@ void main() {
     ], running: true));
     await pumpFrames(tester, 8);
 
-    // 临时诊断:区分 ①新原文没到达块内 pill ②didUpdateWidget 未 publish ③全屏页未订阅。
-    final diagContainer = ProviderScope.containerOf(tester.element(find.byType(ChatList)));
+    // 临时诊断:一次打出三层长度,区分 ①新原文没到达块内 pill ②didUpdateWidget 未 publish ③全屏页未订阅。
+    // ChatList 在全屏页打开后是 offstage,必须从全屏页自身取 container、finder 要 skipOffstage:false。
+    final diagContainer = ProviderScope.containerOf(tester.element(_fullscreen));
     final diagState = diagContainer.read(thinkingFullscreenProvider);
-    final diagPill = tester.widget<ThinkingPill>(find.byType(ThinkingPill).first);
-    expect(diagPill.reasoning, grown.trim(), reason: 'DIAG_PILL_REASONING=${diagPill.reasoning}');
-    expect(diagState.textOf('m1.0'), grown.trim(), reason: 'DIAG_PROVIDER_TEXT=${diagState.textOf('m1.0')}');
-
-    expect(tester.widget<MarkdownBody>(body).text, grown.trim(), reason: '全屏正文应随原文增长更新');
+    final diagPill = tester.widget<ThinkingPill>(find.byType(ThinkingPill, skipOffstage: false).first);
+    final diagBodyText = tester.widget<MarkdownBody>(body).text;
+    final providerText = diagState.textOf('m1.0');
+    expect(
+      diagPill.reasoning == grown.trim() && providerText == grown.trim() && diagBodyText == grown.trim(),
+      isTrue,
+      reason: 'DIAG pillLen=${diagPill.reasoning.length} providerLen=${providerText?.length} '
+          'bodyLen=${diagBodyText.length} grownLen=${grown.trim().length}',
+    );
     expect(tester.takeException(), isNull);
   });
 
