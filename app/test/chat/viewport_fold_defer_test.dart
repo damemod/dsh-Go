@@ -22,7 +22,6 @@ import 'support/harness.dart';
 const _reasoning = '第一段:确认登录按钮在请求期间禁用。\n\n第二段:补一条连点测试。';
 
 Finder get _body => find.byType(MarkdownBody);
-Finder get _ticker => find.byType(ThinkingTicker);
 
 /// 挂一个受测试控制的贴底状态源。默认贴底。
 ValueNotifier<bool> _pinnedNotifier({bool initial = true}) => ValueNotifier<bool>(initial);
