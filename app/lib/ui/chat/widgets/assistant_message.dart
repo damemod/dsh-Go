@@ -137,14 +137,22 @@ class _AssistantMessageState extends State<AssistantMessage> {
   /// 正文还在长、思考没变时复用同一个思考栏实例,Flutter 不会再往下走。
   ThinkingPill _thinkingPill(String reasoning, bool active, bool streaming) {
     final pill = _thinking;
+    final blockId = widget.item.key;
     if (pill != null &&
         pill.reasoning == reasoning &&
         pill.active == active &&
         pill.streaming == streaming &&
-        pill.growIn == _waited) {
+        pill.growIn == _waited &&
+        pill.blockId == blockId) {
       return pill;
     }
-    return _thinking = ThinkingPill(reasoning: reasoning, active: active, streaming: streaming, growIn: _waited);
+    return _thinking = ThinkingPill(
+      reasoning: reasoning,
+      active: active,
+      streaming: streaming,
+      growIn: _waited,
+      blockId: blockId,
+    );
   }
 
   /// 同一段文字只建一次 Markdown 子树:列表每 32ms 重建一次时,
