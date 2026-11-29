@@ -4,11 +4,14 @@
 
 import 'dart:math' as math;
 
+import 'package:dsh_client/dsh_client.dart' show AssistantChatItem;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/chat_state.dart' show chatProvider;
+import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../state/thinking_fullscreen_state.dart';
 import '../common/side_insets.dart';
 import '../shell/page_frame.dart';
@@ -18,9 +21,10 @@ import 'render/markdown_body.dart';
 
 /// 展开思考块的全文查看页:块内只给半屏,这里给整屏。
 ///
-/// 正文从 [thinkingFullscreenProvider] 读当前显示文本,流式期间源文本继续增长
-/// 时这一页跟着更新;滚动位置由本页自己的 [ScrollController] 持有,文本更新不
-/// 改变它。退出时把滚动位置返回给调用方,由调用方恢复到块内。
+/// 原文态直接读会话里这一块的最新思考文字,流式期间源文本继续增长时这一页
+/// 跟着更新(不受块内 pill 离屏不重建的影响);译文态读 [thinkingFullscreenProvider]
+/// 的显示文本。滚动位置由本页自己的 [ScrollController] 持有,文本更新不改变它。
+/// 退出时把滚动位置返回给调用方,由调用方恢复到块内。
 class ThinkingFullscreenPage extends ConsumerStatefulWidget {
   const ThinkingFullscreenPage({
     super.key,
@@ -85,9 +89,21 @@ class _ThinkingFullscreenPageState extends ConsumerState<ThinkingFullscreenPage>
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final padding = MediaQuery.paddingOf(context);
-    // 只订阅正文:块内滚动位置也在同一个 provider 里更新,若整体 watch
-    // 会让全屏页在块内滚动时被反复重建。
-    final text = ref.watch(thinkingFullscreenProvider.select((s) => s.textOf(widget.blockId))) ?? widget.initialText;
+    // 原文态直接读会话里这块的最新思考文字:全屏页在前台,能感知流式增长;
+    // 打开全屏后 ChatList 转 offstage,离屏 sliver 不 layout、不 publish,
+    // 靠 pill 转发会让全屏正文停在打开那一刻。译文态仍用 provider 的显示文本。
+    final sessionId = ref.watch(currentSessionProvider) ?? '';
+    final liveReasoning = ref.watch(chatProvider(sessionId).select((s) {
+      for (final item in s.items) {
+        if (item is AssistantChatItem && item.key == widget.blockId) return item.reasoning.trim();
+      }
+      return null;
+    }));
+    final translated = ref.watch(thinkingFullscreenProvider.select((s) => s.isTranslated(widget.blockId)));
+    final published = ref.watch(thinkingFullscreenProvider.select((s) => s.textOf(widget.blockId)));
+    final text = (!translated && liveReasoning != null && liveReasoning.isNotEmpty)
+        ? liveReasoning
+        : published ?? widget.initialText;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),

@@ -176,19 +176,8 @@ void main() {
     ], running: true));
     await pumpFrames(tester, 8);
 
-    // 临时诊断:一次打出三层长度,区分 ①新原文没到达块内 pill ②didUpdateWidget 未 publish ③全屏页未订阅。
-    // ChatList 在全屏页打开后是 offstage,必须从全屏页自身取 container、finder 要 skipOffstage:false。
-    final diagContainer = ProviderScope.containerOf(tester.element(_fullscreen));
-    final diagState = diagContainer.read(thinkingFullscreenProvider);
-    final diagPill = tester.widget<ThinkingPill>(find.byType(ThinkingPill, skipOffstage: false).first);
-    final diagBodyText = tester.widget<MarkdownBody>(body).text;
-    final providerText = diagState.textOf('m1.0');
-    expect(
-      diagPill.reasoning == grown.trim() && providerText == grown.trim() && diagBodyText == grown.trim(),
-      isTrue,
-      reason: 'DIAG pillLen=${diagPill.reasoning.length} providerLen=${providerText?.length} '
-          'bodyLen=${diagBodyText.length} grownLen=${grown.trim().length}',
-    );
+    // 全屏页在前台直接监听会话原文:离屏 pill 不重建也不影响流式更新。
+    expect(tester.widget<MarkdownBody>(body).text, grown.trim());
     expect(tester.takeException(), isNull);
   });
 
