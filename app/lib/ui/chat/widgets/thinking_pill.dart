@@ -406,11 +406,14 @@ class _ThinkingPillState extends State<ThinkingPill> {
                 ? _ScrollCapped(
                     controller: _scrollController,
                     showJump: _showJump,
-                    onJumpToTop: () => _scrollController.animateTo(
-                      0,
-                      duration: AppMotion.of(context, AppMotion.quick),
-                      curve: AppMotion.std,
-                    ),
+                    onJumpToTop: () {
+                      final duration = AppMotion.of(context, AppMotion.quick);
+                      if (duration == Duration.zero) {
+                        _scrollController.jumpTo(0);
+                      } else {
+                        _scrollController.animateTo(0, duration: duration, curve: AppMotion.std);
+                      }
+                    },
                     child: reasoningBody(),
                   )
                 : reasoningBody(),
@@ -455,39 +458,45 @@ class _ScrollCapped extends StatelessWidget {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.5;
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Stack(
-        alignment: Alignment.bottomRight,
-        children: [
-          SingleChildScrollView(controller: controller, padding: const EdgeInsets.only(right: 2), child: child),
-          ValueListenableBuilder<bool>(
+    return Stack(
+      // 把父级宽度约束原样传给滚动视图,避免 Stack 默认的 loose 约束让它
+      // shrink-wrap、把正文推离文本列。
+      fit: StackFit.passthrough,
+      alignment: AlignmentDirectional.topStart,
+      children: [
+        // 滚动视图作为唯一的 sizing child 决定限高块尺寸,默认 topLeft 对齐,
+        // 正文仍从文本列起始;回顶箭头用 Positioned 叠放,不参与 sizing。
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(controller: controller, padding: const EdgeInsets.only(right: 2), child: child),
+        ),
+        Positioned(
+          right: 4,
+          bottom: 4,
+          child: ValueListenableBuilder<bool>(
             valueListenable: showJump,
             builder: (context, show, _) {
               if (!show) return const SizedBox.shrink();
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(0, 0, 4, 4),
-                child: Semantics(
-                  button: true,
-                  label: l10n.chatOutputToStart,
-                  excludeSemantics: true,
+              return Semantics(
+                button: true,
+                label: l10n.chatOutputToStart,
+                excludeSemantics: true,
+                onTap: onJumpToTop,
+                child: GlassSurface(
+                  tier: GlassTier.chrome,
+                  blur: false,
+                  circle: true,
                   onTap: onJumpToTop,
-                  child: GlassSurface(
-                    tier: GlassTier.chrome,
-                    blur: false,
-                    circle: true,
-                    onTap: onJumpToTop,
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Icon(AppIcons.scrollToTop, size: 18, color: theme.colorScheme.onSurface),
-                    ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Icon(AppIcons.scrollToTop, size: 18, color: theme.colorScheme.onSurface),
                   ),
                 ),
               );
             },
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
