@@ -176,6 +176,13 @@ void main() {
     ], running: true));
     await pumpFrames(tester, 8);
 
+    // 临时诊断:区分 ①新原文没到达块内 pill ②didUpdateWidget 未 publish ③全屏页未订阅。
+    final diagContainer = ProviderScope.containerOf(tester.element(find.byType(ChatList)));
+    final diagState = diagContainer.read(thinkingFullscreenProvider);
+    final diagPill = tester.widget<ThinkingPill>(find.byType(ThinkingPill).first);
+    expect(diagPill.reasoning, grown.trim(), reason: 'DIAG_PILL_REASONING=${diagPill.reasoning}');
+    expect(diagState.textOf('m1.0'), grown.trim(), reason: 'DIAG_PROVIDER_TEXT=${diagState.textOf('m1.0')}');
+
     expect(tester.widget<MarkdownBody>(body).text, grown.trim(), reason: '全屏正文应随原文增长更新');
     expect(tester.takeException(), isNull);
   });
