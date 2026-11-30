@@ -506,11 +506,11 @@ Iterable<int> rowSeqs(List<ChatRow> rows) sync* {
   for (final row in rows) {
     switch (row) {
       case UserRow(:final item):
-        if (item.seq != null) yield item.seq!;
+        yield item.seq;
       case AssistantRow(:final item):
         if (item.seq != null) yield item.seq!;
       case NoticeRowData(:final item):
-        if (item.seq != null) yield item.seq!;
+        yield item.seq;
       case TurnProcessRow(:final rows):
         yield* rowSeqs(rows);
       default:

@@ -109,10 +109,6 @@ class _TurnProcessState extends ConsumerState<TurnProcess> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    // 跳回未读时若目标消息收在本过程行里,展开让它露出来。
-    ref.listen(chatExpandProvider, (previous, request) {
-      _maybeExpandForRequest(request);
-    });
     // 广播可能早于本行进入树；读一次当前请求，不错过。
     _maybeExpandForRequest(ref.read(chatExpandProvider));
   }
@@ -182,6 +178,11 @@ class _TurnProcessState extends ConsumerState<TurnProcess> with SingleTickerProv
 
   @override
   Widget build(BuildContext context) {
+    // 跳回未读时若目标消息收在本过程行里,展开让它露出来。
+    // Riverpod 只允许在 build 期监听,放这里避免 initState 的断言。
+    ref.listen(chatExpandProvider, (previous, request) {
+      _maybeExpandForRequest(request);
+    });
     final label = turnProcessLabel(widget.row);
     final rows = widget.row.rows;
     final open = _open;

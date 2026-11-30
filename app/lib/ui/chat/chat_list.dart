@@ -942,7 +942,6 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     }
     _rowsInputs = inputs;
     _held = false;
-    final previousLength = _rows.length;
     final previousRows = _rows;
     final previousKeys = _index;
     final previousSplit = _split;
