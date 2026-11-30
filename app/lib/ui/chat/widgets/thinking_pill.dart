@@ -101,6 +101,18 @@ String _firstLine(String text) {
 class _ThinkingPillState extends State<ThinkingPill> {
   bool _expanded = false;
 
+  /// fold 时思考行的 key 会被加上 `#r` 后缀,块因此销毁重建。展开态存在公共
+  /// 状态层,用去掉后缀的稳定标识读写,重建后按它读回。
+  String? get _stableBlockId {
+    final id = widget.blockId;
+    if (id == null) return null;
+    const suffix = '#r';
+    return id.endsWith(suffix) ? id.substring(0, id.length - suffix.length) : id;
+  }
+
+  /// 每个 State 实例只从公共状态层读回一次展开态(第一次依赖解析时)。
+  bool _expandedRestored = false;
+
   /// 轮末用户正展开阅读而推迟的收起;回到底部后补收,清楚标记为幂等。
   bool _deferredClose = false;
 
@@ -204,6 +216,16 @@ class _ThinkingPillState extends State<ThinkingPill> {
     } on StateError {
       _container = null;
     }
+    // 首次依赖解析时读回公共状态层的展开态。fold 销毁重建后的新 State 会
+    // 重新走到这里,按稳定标识读回之前存的展开态,不被整轮收起打断。
+    if (!_expandedRestored) {
+      _expandedRestored = true;
+      final id = _stableBlockId;
+      final container = _container;
+      if (id != null && container != null && container.read(thinkingFullscreenProvider).isExpanded(id)) {
+        _expanded = true;
+      }
+    }
     // 只取广播源、不建立重建依赖:贴底翻转很频繁,靠监听器定点通知即可,
     // 静止的展开块不因此重建。
     final scope =
@@ -223,15 +245,26 @@ class _ThinkingPillState extends State<ThinkingPill> {
     _deferredClose = false;
   }
 
+  /// 把展开态写回公共状态层:fold 销毁重建后按稳定标识读回。
+  void _rememberExpanded(bool value) {
+    final id = _stableBlockId;
+    final container = _container;
+    if (id == null || container == null) return;
+    container.read(thinkingFullscreenProvider.notifier).setExpanded(id, value);
+  }
+
   /// 用户点头部或正文手动切换展开态。手动收起也算完成了推迟的收起。
   void _toggleExpanded() {
-    setState(() => _expanded = !_expanded);
-    if (!_expanded) _deferredClose = false;
+    final next = !_expanded;
+    setState(() => _expanded = next);
+    _rememberExpanded(next);
+    if (!next) _deferredClose = false;
   }
 
   /// 点正文收起:同手动收起,顺带归一推迟标记。
   void _collapseExpanded() {
     setState(() => _expanded = false);
+    _rememberExpanded(false);
     _deferredClose = false;
   }
 
