@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart' show CotTranslationLimits;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -107,8 +108,17 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// scope 时为 null,轮末行为照旧。
   ValueNotifier<bool>? _pinnedNotifier;
 
-  /// 展开全文的块内滚动位置。全屏查看进出时在这里存取 offset,块重建也不丢。
+  /// 展开全文的块内滚动位置。全屏查看进出时在这里存取 offset,块重建也不丢;
+  /// 展开态贴底跟随与回顶箭头也共用它。
   final _scrollController = ScrollController(keepScrollOffset: false);
+
+  /// 块内滚动超过一屏时回顶箭头是否显示。滚动监听里点状态,不足一屏时
+  /// maxScrollExtent 为 0、恒为 false。
+  final _showJump = ValueNotifier<bool>(false);
+
+  /// 贴底判定的容差:离底不超过这个距离就算贴着底。和主对话流的 _atBottom
+  /// 同量级,容忍滚动位置的亚像素误差。
+  static const _followSlop = 24.0;
 
   /// 全屏查看页正开着:期间冻结思考完成时的收起,退出后恢复展开态与块内位置。
   bool _frozen = false;
@@ -134,10 +144,20 @@ class _ThinkingPillState extends State<ThinkingPill> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onBlockScroll);
     if (!_windowHeld) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() => _windowHeld = false);
     });
+  }
+
+  /// 块内滚动位置变了:滚过一整屏(块内可视高度)才亮回顶箭头。内容不足一屏
+  /// 时 maxScrollExtent 为 0、pixels 恒 0,这里自然为 false,箭头不出现。
+  void _onBlockScroll() {
+    if (!_scrollController.hasClients) return;
+    final position = _scrollController.position;
+    final show = position.viewportDimension > 0 && position.pixels >= position.viewportDimension;
+    if (_showJump.value != show) _showJump.value = show;
   }
 
   @override
@@ -157,6 +177,19 @@ class _ThinkingPillState extends State<ThinkingPill> {
       final container = _container;
       if (id != null && container != null) {
         container.read(thinkingFullscreenProvider.notifier).publish(id, _displayText(), _displayTranslated());
+      }
+    }
+    // 展开态 + 流式原文增长:内容变高**之前**记下是否贴底,变高后 postFrame 追到新末尾。
+    // 判定必须在这里做——layout 后 maxScrollExtent 变大,事后比会把"用户上翻看历史"
+    // 误判成贴底而把视口拽回底部。用与外层主对话流 _atBottom 同量级的容差。
+    if (_expanded && widget.reasoning != oldWidget.reasoning) {
+      final position = _scrollController.hasClients ? _scrollController.position : null;
+      final pinned = position == null || position.maxScrollExtent - position.pixels <= _followSlop;
+      if (pinned) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scrollController.hasClients) return;
+          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+        });
       }
     }
   }
@@ -205,7 +238,9 @@ class _ThinkingPillState extends State<ThinkingPill> {
   @override
   void dispose() {
     _pinnedNotifier?.removeListener(_onPinnedChanged);
+    _scrollController.removeListener(_onBlockScroll);
     _scrollController.dispose();
+    _showJump.dispose();
     _translation.dispose();
     super.dispose();
   }
@@ -368,7 +403,19 @@ class _ThinkingPillState extends State<ThinkingPill> {
             // 展开全文限高、内部可滚:再长的思考也不把视口撑爆。只夹展开态,
             // 实时窗口照旧按行瞬长、不做限高(那一段本来就越短越清楚)。
             child: _expanded
-                ? _ScrollCapped(controller: _scrollController, child: reasoningBody())
+                ? _ScrollCapped(
+                    controller: _scrollController,
+                    showJump: _showJump,
+                    onJumpToTop: () {
+                      final duration = AppMotion.of(context, AppMotion.quick);
+                      if (duration == Duration.zero) {
+                        _scrollController.jumpTo(0);
+                      } else {
+                        _scrollController.animateTo(0, duration: duration, curve: AppMotion.std);
+                      }
+                    },
+                    child: reasoningBody(),
+                  )
                 : reasoningBody(),
           ),
         ),
@@ -394,17 +441,62 @@ class _ThinkingPillState extends State<ThinkingPill> {
 /// 用户已裁决 chaining 暂定不做,超长块优先靠限高本身解决。外层两个监听首行
 /// `if (n.depth != 0) return false` 也会丢掉块内冒泡,这里保持纯限高内滚。
 class _ScrollCapped extends StatelessWidget {
-  const _ScrollCapped({required this.controller, required this.child});
+  const _ScrollCapped({
+    required this.controller,
+    required this.showJump,
+    required this.onJumpToTop,
+    required this.child,
+  });
 
   final ScrollController controller;
+  final ValueListenable<bool> showJump;
+  final VoidCallback onJumpToTop;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.5;
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: SingleChildScrollView(controller: controller, padding: const EdgeInsets.only(right: 2), child: child),
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    return Stack(
+      // 把父级宽度约束原样传给滚动视图,避免 Stack 默认的 loose 约束让它
+      // shrink-wrap、把正文推离文本列。
+      fit: StackFit.passthrough,
+      alignment: AlignmentDirectional.topStart,
+      children: [
+        // 滚动视图作为唯一的 sizing child 决定限高块尺寸,默认 topLeft 对齐,
+        // 正文仍从文本列起始;回顶箭头用 Positioned 叠放,不参与 sizing。
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(controller: controller, padding: const EdgeInsets.only(right: 2), child: child),
+        ),
+        Positioned(
+          right: 4,
+          bottom: 4,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: showJump,
+            builder: (context, show, _) {
+              if (!show) return const SizedBox.shrink();
+              return Semantics(
+                button: true,
+                label: l10n.chatOutputToStart,
+                excludeSemantics: true,
+                onTap: onJumpToTop,
+                child: GlassSurface(
+                  tier: GlassTier.chrome,
+                  blur: false,
+                  circle: true,
+                  onTap: onJumpToTop,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Icon(AppIcons.scrollToTop, size: 18, color: theme.colorScheme.onSurface),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
