@@ -11673,8 +11673,7 @@ class L10nEn extends L10n {
   String get hubCollapseThinkingOffscreen => 'Collapse offscreen thinking';
 
   @override
-  String get hubCollapseThinkingOffscreenHint =>
-      'Auto-collapse expanded thinking scrolled out of view.';
+  String get hubCollapseThinkingOffscreenHint => 'Auto-collapse expanded thinking scrolled out of view.';
 
   @override
   String get hubQuickPanel => 'Swipe-left shortcuts';
