@@ -51,6 +51,7 @@ class AssistantMessage extends StatefulWidget {
   const AssistantMessage({
     super.key,
     required this.item,
+    this.sessionId,
     this.showActions = false,
     this.onBranch,
     this.branching = false,
@@ -61,6 +62,9 @@ class AssistantMessage extends StatefulWidget {
   });
 
   final AssistantChatItem item;
+
+  /// 会话标识：跳转回未读时按它判断展开请求是否属于本会话。
+  final String? sessionId;
 
   /// 是否在正文下方显示复制等操作(只给一轮里最后一条助手正文)。
   final bool showActions;
@@ -143,7 +147,9 @@ class _AssistantMessageState extends State<AssistantMessage> {
         pill.active == active &&
         pill.streaming == streaming &&
         pill.growIn == _waited &&
-        pill.blockId == blockId) {
+        pill.blockId == blockId &&
+        pill.sessionId == widget.sessionId &&
+        pill.messageSeq == widget.item.seq) {
       return pill;
     }
     return _thinking = ThinkingPill(
@@ -152,6 +158,8 @@ class _AssistantMessageState extends State<AssistantMessage> {
       streaming: streaming,
       growIn: _waited,
       blockId: blockId,
+      sessionId: widget.sessionId,
+      messageSeq: widget.item.seq,
     );
   }
 

@@ -1,43 +1,41 @@
-// 消息级已读游标：和会话级 DrawerSeen 完全脱钩。
+// 逐条"看过"标记：和会话级 DrawerSeen 完全脱钩。
 //
-// DrawerSeen 记的是"会话最后活动时间"，进会话即 markSeen（抽屉未读圆点用），
-// 它表达不了"这个会话我读到第几条"。这里另起一套按会话存的消息 seq 游标：
-//   - 进会话不清零：切走期间来的新消息仍是未读；
-//   - 只有主动滚到底 / 点回底按钮才推进到当时最新；
-//   - 进会话的默认落底（自动跟随）不算读完，游标不动。
-//
-// 内存态：app 运行期间有效。重启后首次进入会话以当时最新消息建基线，
-// 不会一进老会话就满屏"未读"。
+// 每条落定消息(seq)进入屏幕可见区即算看过,只增不减;自己发的直接标记。
+// 未读不单独存,由"消息 − 看过"实时算出(见 unread_anchor.dart)。
+// 内存态:app 运行期间有效,切会话 / 进程重启后丢失。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class ChatReadState {
-  const ChatReadState({this.readSeq = const {}});
+  const ChatReadState({this.seen = const {}});
 
-  /// sessionId -> 已读到的最大消息 seq。
-  final Map<String, int> readSeq;
+  /// sessionId -> 看过的消息 seq 集合。
+  final Map<String, Set<int>> seen;
 
-  int readOf(String sessionId) => readSeq[sessionId] ?? 0;
+  Set<int> seenOf(String sessionId) => seen[sessionId] ?? const <int>{};
 
-  bool has(String sessionId) => readSeq.containsKey(sessionId);
+  bool isSeen(String sessionId, int seq) => seenOf(sessionId).contains(seq);
+
+  bool has(String sessionId) => seen.containsKey(sessionId);
 }
 
 class ChatReadController extends Notifier<ChatReadState> {
   @override
   ChatReadState build() => const ChatReadState();
 
-  /// 首次进入会话：以当时最新消息建基线，避免第一次打开老会话就全是未读。
-  /// 已有记录则不动——进会话不清零。
-  void ensureBaseline(String sessionId, int latestSeq) {
-    if (state.has(sessionId)) return;
-    state = ChatReadState(readSeq: {...state.readSeq, sessionId: latestSeq});
+  /// 把一组 seq 标记为看过。只增不减;新 seq 追加到该会话原集合。
+  void markSeen(String sessionId, Iterable<int> seqs) {
+    final current = state.seenOf(sessionId);
+    final incoming = seqs.where((s) => !current.contains(s)).toSet();
+    if (incoming.isEmpty) return;
+    state = ChatReadState(seen: {
+      ...state.seen,
+      sessionId: {...current, ...incoming},
+    });
   }
 
-  /// 主动读到底：把游标推进到 [seq]，只增不减。
-  void markReadThrough(String sessionId, int seq) {
-    if (seq <= state.readOf(sessionId)) return;
-    state = ChatReadState(readSeq: {...state.readSeq, sessionId: seq});
-  }
+  /// 单条消息标记(自己发的消息直接用这个)。
+  void markOne(String sessionId, int seq) => markSeen(sessionId, [seq]);
 }
 
 final chatReadProvider = NotifierProvider<ChatReadController, ChatReadState>(ChatReadController.new);

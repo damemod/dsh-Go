@@ -22,6 +22,7 @@ import '../../state/app_notes.dart';
 import '../../state/artifacts.dart';
 import '../../state/attachments.dart' show DraftAttachment;
 import '../../state/chat_reveal.dart';
+import '../../state/chat_expand.dart';
 import '../../state/chat_read_state.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
@@ -333,27 +334,19 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   /// 回到底部按钮 / 新内容角标。用 notifier 而不是 setState:
   /// 显隐翻转不该重建整个列表。
   final _showJump = ValueNotifier<bool>(false);
-  final _hasNew = ValueNotifier<bool>(false);
+
+  /// 下方未读条数（视线之下、没进过可见区的落定消息），右下角标数字。
+  final _belowUnread = ValueNotifier<int>(0);
 
   _JumpToBottom? _jump;
 
   // ── 未读锚定 ──────────────────────────────────────────────────────────────
-  // "上方 N 条未读"浮窗：整块可点，点它跳回最早未读点。贴底时短暂出现、
-  // 几秒后自动消失；点回底 / 跳回未读点都会收起。计数和落点由消息级游标
-  // （chatReadProvider）算，进会话不清零、只主动读到底才推进。
+  // 未读 = 落定消息 − 看过集合（chatReadProvider）。看过集合只增不减，
+  // 消息进入可见区即标记，没有计时器；右上/右下两处数字互为反向。
   final _unread = ValueNotifier<UnreadSnapshot?>(null);
-  Timer? _unreadTimer;
 
-  /// 上次触发浮窗的快照指纹。流式输出草稿时落定消息没变，同一快照不该
-  /// 反复重置 5 秒计时，否则浮窗在流式期间永不消失。
-  String? _unreadFlashKey;
-
-  /// 这个会话是否完成过首次基线：冷进会话默认落底，不把老消息算成未读。
-  bool _unreadBaselined = false;
-
-  /// 当前这次滚动由用户手势 / fling 驱动（programmatic 的 jumpTo 不算）。
-  /// 只有手势滚到底才算"读完"，自动落底不算。
-  bool _userScrolled = false;
+  /// 当前视线分界 seq：可见区最上方的落定消息，用于分上下方未读。
+  int? _unreadAnchorSeq;
 
   /// Streaming changes the rows but not the floating button's pending count.
   _JumpToBottom _jumpButton(ChatState state) {
@@ -363,25 +356,26 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     if (button != null && button.waiting == waiting) return button;
     return _jump = _JumpToBottom(
       visible: _showJump,
-      hasNew: _hasNew,
+      belowCount: _belowUnread,
       waiting: waiting,
       // 点回底按钮是主动读到底，算读完；chatReveal 的自动落底不算。
       onTap: () => jumpToBottom(byUser: true),
     );
   }
 
-  /// 贴底且有未读时短暂浮现的胶囊：整块可点，跳回最早未读点。
-  /// 文案按 exact 在「上方 N 条未读」/「上方至少 N 条未读」间切换。
+  /// 视线之上有未读（落在屏外）时浮现的胶囊：整块可点，跳回最早未读点。
+  /// 只显示 ↑ 与条数（99 封顶）；滚进可见区即被标记看过、随之隐藏。
   Widget _unreadPill() {
     return ValueListenableBuilder<UnreadSnapshot?>(
       valueListenable: _unread,
       builder: (context, snap, _) {
-        if (snap == null || !snap.hasUnread) return const SizedBox.shrink();
+        if (snap == null || !snap.hasAbove) return const SizedBox.shrink();
         final theme = Theme.of(context);
         final colors = theme.colorScheme;
         final label = snap.exact
-            ? appL10n.chatUnreadAbove(snap.count)
-            : appL10n.chatUnreadAboveAtLeast(snap.count);
+            ? appL10n.chatUnreadAbove(snap.aboveCount)
+            : appL10n.chatUnreadAboveAtLeast(snap.aboveCount);
+        final shown = snap.aboveCount >= 99 ? '99+' : '${snap.aboveCount}';
         return Semantics(
           button: true,
           label: label,
@@ -396,13 +390,13 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
             child: SizedBox(
               height: 36,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(AppIcons.scrollToTop, size: 16, color: colors.onSurfaceVariant),
-                    const SizedBox(width: 6),
-                    Text(label, style: AppType.tabular(theme.textTheme.labelMedium!)),
+                    const SizedBox(width: 4),
+                    Text(shown, style: AppType.tabular(theme.textTheme.labelMedium!)),
                   ],
                 ),
               ),
@@ -507,8 +501,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _glide.dispose();
     _scroll.dispose();
     _showJump.dispose();
-    _hasNew.dispose();
-    _unreadTimer?.cancel();
+    _belowUnread.dispose();
     _unread.dispose();
     _pinnedNotifier.dispose();
     super.dispose();
@@ -518,11 +511,10 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   void didUpdateWidget(ChatList oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sessionId != widget.sessionId) {
-      // 换了会话：未读浮窗和基线都要重新来过；消息级游标按会话存，不清零。
+      // 换会话：看过集合按会话存、不清零；本会话的浮层与分界重置。
       _dismissUnread();
-      _unreadFlashKey = null;
-      _unreadBaselined = false;
-      _userScrolled = false;
+      _unreadAnchorSeq = null;
+      _belowUnread.value = 0;
     }
     if (oldWidget.toTop != widget.toTop) {
       if (oldWidget.toTop?.onTap == _goToTop) oldWidget.toTop?.onTap = null;
@@ -624,46 +616,30 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _resumeFollow();
   }
 
-  // ── 未读锚定：浮窗显隐 / 跳点 / 读完推进 ────────────────────────────────────
+  // ── 未读锚定：浮窗显隐 / 跳点 / 看过标记 ────────────────────────────────────
 
-  /// 浮窗显示时长。贴底时若有未读，短暂出现后自动消失。
-  static const _unreadTTL = Duration(seconds: 5);
-
-  /// 收起浮窗并撤销自动消失计时。
+  /// 收起右上浮窗（右下角标另有来源）。
   void _dismissUnread() {
-    _unreadTimer?.cancel();
-    _unreadTimer = null;
     if (_unread.value != null) _unread.value = null;
   }
 
-  /// 重新显示浮窗（有未读时），并重启自动消失计时。
-  void _flashUnread() {
-    final snap = _unread.value;
-    if (snap == null || !snap.hasUnread) return;
-    _unreadTimer?.cancel();
-    _unreadTimer = Timer(_unreadTTL, () {
-      if (!mounted) return;
-      // 只有仍在贴底时才自动消失；用户翻到这里看未读时不该被计时隐藏。
-      if (_pinned) _dismissUnread();
-    });
-  }
-
-  /// 点整块浮窗：跳回最早未读点。落点行锚到视口靠上处（topInset 之下）。
+  /// 点右上胶囊：跳回最早未读点，并把视线之上那批未读一次性标为看过。
+  /// 目标行若收在折叠过程行里，广播展开请求把那一段摊开。
   void _jumpToEarliestUnread() {
     final snap = _unread.value;
-    final seq = snap?.earliestSeq;
+    final seq = snap?.earliestAboveSeq;
     if (seq == null || !_scroll.hasClients) return;
-    // 先钉住：之后的 layout / metrics 变化不再把视口拽回底（chat_list.dart
-    // 的 if(_pinned)_follow 会追底）。
+    final items = _builtState?.items ?? const <ChatItem>[];
+    final read = ref.read(chatReadProvider.notifier);
+    // 上方那批一次性看过；只看过的集合增，不维护单独的未读状态。
+    final above = unreadSeqsAtOrBefore(items, ref.read(chatReadProvider).seenOf(widget.sessionId), seq);
+    read.markSeen(widget.sessionId, above);
+    // 只展开目标那一条未读所在的折叠块（过程行 / 思考块会响应）。
+    ref.read(chatExpandProvider.notifier).expand(widget.sessionId, [seq]);
     _pinned = false;
     _goingUp = false;
     _stopGlide();
     _dismissUnread();
-    // 找到最早未读行的 RenderBox：行 key 由 ChatItem.key 派生
-    // （u seq / a rowKey|id / n seq）。用 seq 匹配任一可对话行的主键。
-    // 用 viewport 的 reveal 偏移跳转，让 Flutter 做 sliver→scroll 坐标换算
-    // （center sliver 前后两段，手算 layoutOffset 不可靠）；找不到（历史
-    // 未分页、行还没布局）就停在当前。
     RenderBox? target;
     for (final row in _laidOutForwardRows(_rows, _split)) {
       if (_rowSeq(row.key) == seq) {
@@ -671,12 +647,23 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
         break;
       }
     }
+    // 目标行还收在折叠里、没有自己的 RenderBox：跳到折叠行本身。
+    // 折叠行展开时 _holdHeader 会把长出的高度从滚动位置扣掉，摘要行不动、
+    // 内容向下展开，落点可见。
+    if (target == null) {
+      for (final row in _laidOutForwardRows(_rows, _split)) {
+        final i = _index[row.key];
+        if (i == null) continue;
+        final chatRow = _rows[i];
+        if (chatRow is TurnProcessRow && rowSeqs(chatRow.rows).contains(seq)) {
+          target = row.body;
+          break;
+        }
+      }
+    }
     if (target == null) return;
-    // _centerKey 挂在 center sliver 上，viewport 是它的 parent（同 _revealInlineEditor）。
     final viewport = _centerKey.currentContext?.findRenderObject()?.parent;
     if (viewport is! RenderViewport || !viewport.hasSize) return;
-    // 和 _revealInlineEditor 同款：center sliver 的 getOffsetToReveal 会漏掉
-    // anchor，用实际矩形换算，把该行顶部锚到 topInset 之下一点。
     final revealed = MatrixUtils.transformRect(target.getTransformTo(viewport), target.paintBounds);
     final shift = revealed.top - widget.topInset - AppSpace.sm;
     final position = _scroll.position;
@@ -695,63 +682,100 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     };
   }
 
-  /// 由当前 ChatState 重算未读快照。首次基线 / 切会话重置标志在这里处理。
-  ///
-  /// 本方法在 [_deriveRows]（build 内）调用，写 ValueNotifier / provider
-  /// 必须放到帧后：build 期间写 _unread 会让已挂载的 ValueListenableBuilder
-  /// 触发 setState-during-build 断言。ChatState 是不可变快照，帧后捕获它安全。
-  void _updateUnread(ChatState s) {
-    if (s.loading) return;
-    final latest = latestSeqOf(s.items);
-    if (latest == null) return;
-    _afterFrame(() {
-      if (!mounted) return;
-      final read = ref.read(chatReadProvider.notifier);
-      // 冷进会话：以当时最新建基线，老消息不算未读；进会话不清零已有游标。
-      if (!_unreadBaselined) {
-        _unreadBaselined = true;
-        read.ensureBaseline(widget.sessionId, latest);
-      }
-      final readSeq = ref.read(chatReadProvider).readOf(widget.sessionId);
-      final snap = computeUnread(
-        s.items,
-        readSeq,
-        hasMoreHistory: s.hasMoreHistory,
-      );
-      // 只有仍贴底才浮出；点过浮窗后 _pinned=false，迟到的旧回调不会重新显示。
-      if (snap.hasUnread && _pinned) {
-        // 同一落定快照（流式只变草稿）不重置 5 秒计时，否则浮窗永不消失。
-        final key = '${snap.count}/${snap.earliestSeq}/${snap.latestSeq}/${snap.exact}';
-        if (key != _unreadFlashKey) {
-          _unreadFlashKey = key;
-          _unread.value = snap;
-          _flashUnread();
+  /// 视口内落定消息的 seq，覆盖历史段（before）与正文段（center）两个 sliver。
+  List<int> _visibleSeqsInViewport(RenderViewport viewport, int split) {
+    final result = <int>[];
+    void walk(GlobalKey sliverKey, int Function(int) rowAt) {
+      final sliver = sliverKey.currentContext?.findRenderObject();
+      if (sliver is! RenderSliverMultiBoxAdaptor) return;
+      for (RenderBox? child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
+        final data = child.parentData! as SliverMultiBoxAdaptorParentData;
+        final index = data.index;
+        if (index == null) continue;
+        final at = rowAt(index);
+        if (at < 0 || at >= _rows.length) continue;
+        RenderBox? box = child;
+        while (box != null && box is! RenderPadding) {
+          box = switch (box) {
+            RenderProxyBox(:final child) || RenderShiftedBox(:final child) => child,
+            _ => null,
+          };
         }
-      } else if (!snap.hasUnread) {
-        _dismissUnread();
+        if (box case RenderPadding(child: final body?) when body.hasSize) {
+          final top = body.localToGlobal(Offset.zero, ancestor: viewport).dy;
+          final bottom = top + body.size.height;
+          if (bottom <= widget.topInset || top >= (_lastViewport ?? 0) - widget.bottomInset) continue;
+          final seq = _rowSeq(_rows[at].key);
+          if (seq != null) result.add(seq);
+        }
       }
+    }
+    walk(_beforeKey, (i) => split - 1 - i);
+    walk(_centerKey, (i) => split + i);
+    return result;
+  }
+
+  bool _unreadRefreshScheduled = false;
+
+  /// 帧后合并多次触发（build / 滚动 / 布局）；build 期间写 notifier 会断言。
+  void _scheduleUnreadRefresh() {
+    if (_unreadRefreshScheduled) return;
+    _unreadRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _unreadRefreshScheduled = false;
+      if (mounted) _applyVisibleAndCompute();
     });
   }
 
-  /// 主动读到底：把消息级游标推进到当前最新，收起浮窗。
-  void _markReadToLatestIfUser({required bool byUser}) {
-    if (!byUser) return;
-    final latest = latestSeqOf(_builtState?.items ?? const []);
-    if (latest != null) ref.read(chatReadProvider.notifier).markReadThrough(widget.sessionId, latest);
-    _dismissUnread();
+  /// 由 [_deriveRows] 调用；实际计算放到帧后，读 provider 的最新快照。
+  void _updateUnread(ChatState s) => _scheduleUnreadRefresh();
+
+  /// 可见消息标看过 + 重算上下方未读。
+  /// 自己发的（UserChatItem）直接看过；其余消息进入可见区才看过。
+  void _applyVisibleAndCompute() {
+    if (!mounted) return;
+    final s = ref.read(chatProvider(widget.sessionId));
+    if (s.loading) return;
+    final items = s.items;
+    final viewport = _centerKey.currentContext?.findRenderObject()?.parent;
+    if (viewport is! RenderViewport || !viewport.hasSize) return;
+    final read = ref.read(chatReadProvider.notifier);
+
+    // 进入可见区的落定消息即看过，只增不减，没有计时器，也不区分发送方。
+    // 发出消息会强制回底，自己发的也会在下一次可见性计算里被打标。
+    // 历史段与正文段两个 sliver 都要枚举，往上翻历史时同样打标。
+    final visible = _visibleSeqsInViewport(viewport, _split);
+    read.markSeen(widget.sessionId, visible);
+    final seen = ref.read(chatReadProvider).seenOf(widget.sessionId);
+
+    // 分界取可见区最上方那条落定消息；没有可见落定消息时沿用水位。
+    final anchor = visible.isEmpty ? _unreadAnchorSeq : visible.reduce((a, b) => a < b ? a : b);
+    if (anchor == null) return;
+    _unreadAnchorSeq = anchor;
+    final snap = computeUnread(items, seen, anchorSeq: anchor, hasMoreHistory: s.hasMoreHistory);
+    _unread.value = snap;
+    _belowUnread.value = snap.belowCount;
   }
 
-  /// [byUser] 只在点回底按钮 / 主动读到底时为 true；进会话、chatReveal、
-  /// 布局变化等自动落底不传（默认 false），不算读完、不推进消息级游标。
+  /// 主动读到底：当前所有未读一次性标为看过，收起浮层。
+  void _markAllRead() {
+    final items = _builtState?.items ?? const <ChatItem>[];
+    final read = ref.read(chatReadProvider.notifier);
+    read.markSeen(widget.sessionId, allUnreadSeqs(items, ref.read(chatReadProvider).seenOf(widget.sessionId)));
+    _dismissUnread();
+    _belowUnread.value = 0;
+  }
+
+  /// [byUser] 只在点回底按钮 / 主动手势滚到底时为 true；进会话、chatReveal、
+  /// 布局变化等自动落底不传（默认 false）。
   void jumpToBottom({bool byUser = false}) {
     _pinned = true;
     _goingUp = false;
     _followNow = true;
     _snapNext = true;
     _stopGlide();
-    _hasNew.value = false;
     _showJump.value = false;
-    if (byUser) _markReadToLatestIfUser(byUser: true);
+    if (byUser) _markAllRead();
     _follow();
   }
 
@@ -831,13 +855,9 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _reportScrolledUnder(metrics);
     if (n is UserScrollNotification) {
       _held = false;
-      _userScrolled = true;
     }
-    if (n is ScrollEndNotification) {
-      // 只有用户手势滚到底才算读完；自动落底 / 程序 jumpTo 不算。
-      if (_userScrolled && _atBottom()) _markReadToLatestIfUser(byUser: true);
-      _userScrolled = false;
-    }
+    // 滚动中视野在变：帧后重算曝光看过与上下方未读。
+    _scheduleUnreadRefresh();
     if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
       // 手指往下拖 = 往回看:立刻停止跟随,别和用户抢。
       _pinned = false;
@@ -864,7 +884,6 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     // every tiny scroll/layout oscillation around 160.
     final far = !_atBottom(_showJump.value ? 24 : 160);
     if (_showJump.value != far) _showJump.value = far;
-    if (!far) _hasNew.value = false;
     _maybeLoadOlder(metrics);
   }
 
@@ -984,7 +1003,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       _pinned = true;
       _goingUp = false;
       _followNow = true;
-      _afterFrame(() => _hasNew.value = false);
+      _scheduleUnreadRefresh();
     }
     _lastPendingCount = s.pending.length;
 
@@ -1049,8 +1068,6 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
 
     if (_pinned) {
       _follow();
-    } else if (_rows.length != previousLength || s.running) {
-      _afterFrame(() => _hasNew.value = true);
     }
   }
 
@@ -1325,10 +1342,10 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
               ),
               // 浮层与阅读列边缘、与输入条之间都是 12(和顶栏、输入条同一层);
               // 手机上阅读列就是整屏宽。
-              // 未读胶囊与回底按钮不抢同一高度：胶囊更靠上 12+36。
+              // 上方未读胶囊贴在阅读列右上角；回底按钮在右下角，两者不抢位置。
               Positioned(
                 right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
-                bottom: widget.bottomInset + 12 + 36 + 8,
+                top: widget.topInset + 12,
                 child: _unreadPill(),
               ),
               Positioned(
@@ -1559,6 +1576,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
         : null;
     final message = AssistantMessage(
       item: item,
+      sessionId: widget.sessionId,
       showActions: showActions,
       onBranch: branchable ? () => _branch(item) : null,
       branching: _forkingId == item.id,
@@ -1819,6 +1837,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       ),
       final TurnProcessRow row => TurnProcess(
         row: row,
+        sessionId: widget.sessionId,
         settle: _settling.remove(row.key),
         buildRow: _rowWidget,
         gapBefore: (r, prev) => _gapBefore(r, prev, _builtShapes),
@@ -1906,10 +1925,10 @@ class _HistoryHeader extends StatelessWidget {
 /// 同规格);离开期间有新内容加主色角标。有待确认的审批 / 提问时换成一枚
 /// 同高的胶囊。两种形态之间交叉淡变。
 class _JumpToBottom extends StatelessWidget {
-  const _JumpToBottom({required this.visible, required this.hasNew, required this.waiting, required this.onTap});
+  const _JumpToBottom({required this.visible, required this.belowCount, required this.waiting, required this.onTap});
 
   final ValueListenable<bool> visible;
-  final ValueListenable<bool> hasNew;
+  final ValueListenable<int> belowCount;
   final int waiting;
   final VoidCallback onTap;
 
@@ -1964,23 +1983,32 @@ class _JumpToBottom extends StatelessWidget {
               child: Center(child: Icon(AppIcons.scrollToBottom, size: 22, color: colors.onSurface)),
             ),
           ),
-          // 角标圆心落在圆钮 45° 的边上(离右上角 22·(1−cos45°) ≈ 6.4)。
+          // 下方未读条数角标（99 封顶）；滚进可见区即被看过、随之归零。
           Positioned(
-            top: 2,
-            right: 2,
-            child: ValueListenableBuilder<bool>(
-              valueListenable: hasNew,
-              builder: (context, fresh, _) => AnimatedScale(
-                scale: fresh ? 1 : 0,
-                duration: fluid && fresh ? AppMotion.popCurve.duration : quick,
-                curve: fluid && fresh ? AppMotion.popCurve : AppMotion.std,
+            top: 0,
+            right: 0,
+            child: ValueListenableBuilder<int>(
+              valueListenable: belowCount,
+              builder: (context, count, _) => AnimatedScale(
+                scale: count > 0 ? 1 : 0,
+                duration: fluid && count > 0 ? AppMotion.popCurve.duration : quick,
+                curve: fluid && count > 0 ? AppMotion.popCurve : AppMotion.std,
                 child: Container(
-                  width: 9,
-                  height: 9,
+                  constraints: const BoxConstraints(minWidth: 16, maxWidth: 30, minHeight: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
                   decoration: BoxDecoration(
                     color: colors.primary,
                     shape: BoxShape.circle,
                     border: Border.all(color: colors.surface, width: 1.5),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    count >= 99 ? '99+' : '$count',
+                    style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(
+                      color: colors.onPrimary,
+                      fontSize: 10,
+                      height: 1,
+                    )),
                   ),
                 ),
               ),

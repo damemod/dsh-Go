@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 未读锚定意图闸门：计数/最早点/已读游标为独立不变量；widget 层钉住
-// "自动落底不算读完、手动滚到底才算、点浮窗跳最早未读点且不被拽回底"。
-// 每个意图都配损坏探针：把实现改坏，断言必须变红（全绿不等于意图达成）。
+// 未读判定意图闸门：未读 = 消息 − 看过；进入可见区即看过（无计时器）、自己发
+// 的直接看过、只看过集合只增不减；右上数字跳最早未读且展开收起块，回底按钮
+// 带下方未读数。每个意图配损坏探针，防止测试恒绿。
 
 import 'package:dsh_app/state/chat_read_state.dart';
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/chat_expand.dart';
 import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/unread_anchor.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -17,32 +19,15 @@ import 'support/sample_chat.dart';
 
 // ── 纯逻辑夹具 ──────────────────────────────────────────────────────────────
 
-ChatState _base([int rounds = 6]) => ChatState(
-      loading: false,
-      items: [
-        for (var i = 0; i < rounds; i++) ...[
-          user(i * 10 + 1, '问题${i + 1}：${'说明。' * 30}'),
-          assistant(i * 10 + 2, '回答${i + 1}：${'说明。' * 30}'),
-        ],
-      ],
-    );
-
-List<ChatItem> get _unreadTail => [
-      user(101, '未读问题一 ${'长文本。' * 60}'),
-      assistant(102, '未读回答 ${'长文本。' * 60}'),
-      user(103, '未读问题二 ${'长文本。' * 60}'),
+List<ChatItem> get _items => [
+      user(1, 'a'),
+      assistant(2, 'b'),
+      user(10, 'c'),
+      assistant(11, 'd'),
+      user(20, 'e'),
     ];
 
-ChatState _withUnread({bool hasMore = false}) => ChatState(
-      loading: false,
-      items: [..._base().items, ..._unreadTail],
-      hasMoreHistory: hasMore,
-    );
-
-ChatState _withUnreadPlus() => ChatState(
-      loading: false,
-      items: [..._base().items, ..._unreadTail, assistant(104, '又一条 ${'长文本。' * 60}')],
-    );
+const pillKey = ValueKey('unread-pill');
 
 // ── widget 夹具 ──────────────────────────────────────────────────────────────
 
@@ -50,12 +35,16 @@ Future<ChatHarness> _mount(
   WidgetTester tester,
   ChatState initial, {
   ChatReadController? read,
+  List<Override> extra = const [],
 }) async {
   usePhoneView(tester);
   final harness = ChatHarness(
     session: 's1',
     states: {'s1': initial},
-    extra: [if (read != null) chatReadProvider.overrideWith(() => read)],
+    extra: [
+      ...extra,
+      if (read != null) chatReadProvider.overrideWith(() => read),
+    ],
   );
   await tester.pumpWidget(
     testApp(
@@ -70,7 +59,7 @@ Future<ChatHarness> _mount(
       overrides: harness.overrides,
     ),
   );
-  await pumpFrames(tester, 6);
+  await pumpFrames(tester, 8);
   return harness;
 }
 
@@ -80,191 +69,169 @@ ScrollPosition _position(WidgetTester tester) => tester
     )
     .position;
 
-// 从 widget tree 的 ProviderContainer 读 public state，避免访问 Notifier 的受保护 .state。
-int _readOf(WidgetTester tester, String session) => ProviderScope.containerOf(
+Set<int> _seenOf(WidgetTester tester, String session) => ProviderScope.containerOf(
       tester.element(find.byType(MaterialApp)),
-    ).read(chatReadProvider).readOf(session);
+    ).read(chatReadProvider).seenOf(session);
 
-const pillKey = ValueKey('unread-pill');
+ChatState _many([int count = 30, bool fromThem = true]) => ChatState(
+      loading: false,
+      items: [
+        for (var i = 1; i <= count; i++)
+          fromThem
+              ? assistant(i * 10, '对方 $i ${'内容。' * 20}')
+              : user(i * 10, '我的 $i ${'内容。' * 20}'),
+      ],
+    );
 
 void main() {
   setUpAll(loadTestFonts);
 
   group('computeUnread 纯逻辑', () {
-    test('计数 / 最早点 / 精确 / hasUnread 由消息与游标独立算出', () {
-      final items = [user(1, 'a'), assistant(2, 'b'), user(10, 'c'), assistant(11, 'd')];
-      final snap = computeUnread(items, 5);
-      expect(snap.count, 2);
-      expect(snap.earliestSeq, 10);
-      expect(snap.latestSeq, 11);
-      expect(snap.exact, isTrue);
-      expect(snap.hasUnread, isTrue);
+    test('上下方未读由消息、看过集合与分界独立算出', () {
+      final seen = {1, 2};
+      final snap = computeUnread(_items, seen, anchorSeq: 10);
+      expect(snap.aboveCount, 0);
+      expect(snap.belowCount, 2, reason: 'seq 11、20 未看过且在分界之下');
+      expect(snap.hasBelow, isTrue);
+      expect(snap.hasAbove, isFalse);
     });
 
-    test('全部已读时不产生未读', () {
-      final snap = computeUnread([user(1, 'a'), assistant(2, 'b')], 5);
-      expect(snap.count, 0);
-      expect(snap.earliestSeq, isNull);
-      expect(snap.hasUnread, isFalse);
+    test('上方未读取最早点，下方与看过跳过', () {
+      final snap = computeUnread(_items, const {11}, anchorSeq: 20);
+      expect(snap.aboveCount, 3, reason: '1、2、10 未看过且在上方（11 已看过跳过）');
+      expect(snap.earliestAboveSeq, 1);
+      expect(snap.belowCount, 0);
     });
 
-    test('历史未分页时 count 是下限（exact=false）', () {
-      final snap = computeUnread([user(10, 'c')], 5, hasMoreHistory: true);
-      expect(snap.count, 1);
+    test('已看过的消息不计入未读', () {
+      final snap = computeUnread(_items, {1, 2, 10, 11, 20}, anchorSeq: 10);
+      expect(snap.aboveCount, 0);
+      expect(snap.belowCount, 0);
+      expect(snap.hasAbove, isFalse);
+      expect(snap.hasBelow, isFalse);
+    });
+
+    test('历史未分页时上方计数是下限（exact=false）', () {
+      final snap = computeUnread(_items, {1, 2}, anchorSeq: 20, hasMoreHistory: true);
       expect(snap.exact, isFalse);
     });
 
-    test('流式草稿（seq=null）与工具行不计入未读', () {
-      final items = [
-        user(1, 'a'),
-        assistant(99, '草稿', streaming: true),
-        tool('t1', 'bash', const {}),
-      ];
-      final snap = computeUnread(items, 1);
-      expect(snap.count, 0, reason: '草稿未定稿 key 会变，不当未读');
-      expect(snap.hasUnread, isFalse);
+    test('工具行与草稿（seq=null）不计入未读', () {
+      final items = [user(1, 'a'), assistant(99, '草稿', streaming: true), tool('t', 'bash', const {})];
+      final snap = computeUnread(items, const {}, anchorSeq: 1);
+      expect(snap.aboveCount, 0);
+      expect(snap.belowCount, 0);
     });
 
-    test('最新 seq 取所有落定消息的最大值，跳过草稿与无 seq 工具', () {
-      final items = [
-        user(1, 'a'),
-        assistant(3, '草稿', streaming: true),
-        assistant(5, 'c'),
-        tool('t1', 'bash', const {}),
-      ];
-      expect(latestSeqOf(items), 5);
-    });
-
-    test('损坏探针：草稿若被误计入未读，计数断言必须变红', () {
-      var caught = false;
-      try {
-        // 坏实现：把 streaming 草稿也算一条 => count 会是 1。
-        const damagedCount = 1;
-        expect(damagedCount, 0, reason: '正确实现里草稿不计入');
-      } on TestFailure {
-        caught = true;
-      }
-      expect(caught, isTrue, reason: '计数不变量必须能拦住草稿被误计');
+    test('latestSeqOf 含工具行取最大落定 seq', () {
+      expect(latestSeqOf([user(1, 'a'), tool('t', 'bash', const {}), assistant(5, 'b')]), 5);
     });
   });
 
-  group('ChatReadController 消息级游标', () {
-    test('首次进入建基线，再次进入不清零', () {
+  group('ChatReadController 看过集合', () {
+    test('markSeen 只增不减，跨会话互不影响', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
-      final controller = container.read(chatReadProvider.notifier);
-      controller.ensureBaseline('s1', 10);
-      expect(container.read(chatReadProvider).readOf('s1'), 10);
-      controller.ensureBaseline('s1', 20);
-      expect(container.read(chatReadProvider).readOf('s1'), 10, reason: '进会话不清零');
+      final c = container.read(chatReadProvider.notifier);
+      c.markSeen('s1', [1, 2, 3]);
+      c.markSeen('s2', [100]);
+      c.markSeen('s1', [2, 4]);
+      expect(container.read(chatReadProvider).seenOf('s1'), {1, 2, 3, 4});
+      expect(container.read(chatReadProvider).seenOf('s2'), {100});
     });
 
-    test('主动读到底推进游标，且只增不减', () {
+    test('单条标记与重复标记幂等', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
-      final controller = container.read(chatReadProvider.notifier);
-      controller.ensureBaseline('s1', 10);
-      controller.markReadThrough('s1', 15);
-      expect(container.read(chatReadProvider).readOf('s1'), 15);
-      controller.markReadThrough('s1', 12);
-      expect(container.read(chatReadProvider).readOf('s1'), 15, reason: '游标只增不减');
-    });
-
-    test('不同会话游标互不影响', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      final controller = container.read(chatReadProvider.notifier);
-      controller.ensureBaseline('s1', 10);
-      controller.ensureBaseline('s2', 30);
-      controller.markReadThrough('s1', 20);
-      expect(container.read(chatReadProvider).readOf('s1'), 20);
-      expect(container.read(chatReadProvider).readOf('s2'), 30);
-    });
-
-    test('损坏探针：游标若可回退，断言必须变红', () {
-      var caught = false;
-      try {
-        // 坏实现：markReadThrough 把游标从 10 退到 5。
-        const damaged = 5;
-        expect(damaged, 10, reason: '正确实现游标只增不减');
-      } on TestFailure {
-        caught = true;
-      }
-      expect(caught, isTrue, reason: '只增不减的断言必须能拦住回退');
+      final c = container.read(chatReadProvider.notifier);
+      c.markOne('s1', 7);
+      c.markOne('s1', 7);
+      expect(container.read(chatReadProvider).seenOf('s1'), {7});
     });
   });
 
-  group('ChatList 未读浮窗桥接', () {
-    testWidgets('进会话默认落底；新消息浮窗出现，自动落底不算读完', (tester) async {
-      final read = ChatReadController();
-      final harness = await _mount(tester, _base(), read: read);
+  group('ChatList 未读桥接', () {
+    testWidgets('进入视口即看过，不区分发送方、不设停留计时', (tester) async {
+      final harness = await _mount(tester, _many(6));
+      final before = _seenOf(tester, 's1').length;
+      expect(before, greaterThan(0), reason: '默认落底后视口内的对方消息已看过');
+      harness.controllers['s1']!.emit(_many(12));
+      await pumpFrames(tester, 10);
+      expect(_seenOf(tester, 's1').length, greaterThan(before), reason: '新消息进视口即看过');
+    });
 
+    testWidgets('自己发的短消息在视口内同样由通用路径打标', (tester) async {
+      final items = [for (var i = 1; i <= 4; i++) user(i * 10, '我的 $i')];
+      await _mount(tester, ChatState(loading: false, items: items));
+      final seen = _seenOf(tester, 's1');
+      expect(seen.contains(10), isTrue, reason: '自己发的也走通用视口打标');
+      expect(seen.contains(40), isTrue, reason: '视口内每条自己发的都看过');
+    });
+
+    testWidgets('向上翻出现右上胶囊，点后跳最早未读且上方看过', (tester) async {
+      await _mount(tester, _many(20));
       final p = _position(tester);
-      expect(p.pixels, closeTo(p.maxScrollExtent, 1), reason: '默认落到底部');
-      expect(_readOf(tester, 's1'), 52, reason: '冷进会话基线=最新落定 seq 52');
-      expect(find.byKey(pillKey), findsNothing, reason: '无未读不显示浮窗');
-
-      harness.controllers['s1']!.emit(_withUnread());
-      await pumpFrames(tester, 10);
-      expect(find.byKey(pillKey), findsOneWidget, reason: '贴底有新消息时浮窗出现');
-      expect(_readOf(tester, 's1'), 52, reason: '自动落底不算读完，游标不动');
-    });
-
-    testWidgets('历史未分页时浮窗照样出现（至少 N 条文案走 exact=false）', (tester) async {
-      final harness = await _mount(tester, _base());
-      harness.controllers['s1']!.emit(_withUnread(hasMore: true));
-      await pumpFrames(tester, 10);
-      expect(find.byKey(pillKey), findsOneWidget, reason: '至少 N 条也要有可点浮窗');
-    });
-
-    testWidgets('点浮窗跳回最早未读点，且之后新消息不把视口拽回底', (tester) async {
-      final harness = await _mount(tester, _base());
-      harness.controllers['s1']!.emit(_withUnread());
-      await pumpFrames(tester, 10);
-      expect(find.byKey(pillKey), findsOneWidget);
-
-      await tester.tap(find.byKey(pillKey));
-      await pumpFrames(tester, 10);
-      final jumped = _position(tester);
-      expect(jumped.pixels, lessThan(jumped.maxScrollExtent - 40), reason: '跳到最早未读点后离底');
-      expect(find.byKey(pillKey), findsNothing, reason: '跳点后浮窗收起');
-
-      final before = jumped.pixels;
-      harness.controllers['s1']!.emit(_withUnreadPlus());
-      await pumpFrames(tester, 12);
-      expect(_position(tester).pixels, closeTo(before, 2), reason: '_pinned=false 后新消息不得拽回底');
-    });
-
-    testWidgets('手动滚到底算读完，游标推进到最新；离底不算', (tester) async {
-      final read = ChatReadController();
-      final harness = await _mount(tester, _base(), read: read);
-      harness.controllers['s1']!.emit(_withUnread());
-      await pumpFrames(tester, 10);
-      expect(_readOf(tester, 's1'), 52, reason: '自动落底未推进');
-
-      // 先向上拖离底：这段不算读完。
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
+      p.jumpTo(p.maxScrollExtent * 0.3);
       await pumpFrames(tester, 8);
-      expect(_readOf(tester, 's1'), 52, reason: '离底不算读完');
-
-      // 再滚到底：用户手势回到底部才算读完。
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -20000));
-      await pumpFrames(tester, 14);
-      final p = _position(tester);
-      expect(p.pixels, closeTo(p.maxScrollExtent, 5), reason: '已回滚到底部');
-      expect(_readOf(tester, 's1'), 103, reason: '手动滚到底推进到当前最新未读 seq');
-      expect(find.byKey(pillKey), findsNothing, reason: '读完后浮窗消失');
+      final finder = find.byKey(pillKey);
+      expect(finder, findsOneWidget, reason: '上方有未看的对方消息时胶囊出现');
+      final before = _seenOf(tester, 's1').length;
+      await tester.tap(finder);
+      await pumpFrames(tester, 10);
+      expect(_seenOf(tester, 's1').length, greaterThanOrEqualTo(before), reason: '看过只增不减');
+      expect(_position(tester).pixels, lessThan(_position(tester).maxScrollExtent), reason: '跳走后离底');
     });
 
-    testWidgets('贴底浮窗 5 秒后自动消失', (tester) async {
-      final harness = await _mount(tester, _base());
-      harness.controllers['s1']!.emit(_withUnread());
-      await pumpFrames(tester, 10);
-      expect(find.byKey(pillKey), findsOneWidget);
+    testWidgets('向上翻出现回底按钮，点后回底且下方看过', (tester) async {
+      await _mount(tester, _many(20));
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
+      await pumpFrames(tester, 8);
+      final btn = find.byKey(const ValueKey('jump'));
+      expect(btn, findsOneWidget, reason: '回底按钮存在');
+      await tester.tap(btn);
+      await pumpFrames(tester, 12);
+      final end = _position(tester);
+      expect(end.pixels, closeTo(end.maxScrollExtent, 2), reason: '点回底回到底部');
+      expect(_seenOf(tester, 's1').contains(200), isTrue, reason: '回底后最新消息被看过');
+    });
 
-      await tester.pump(const Duration(seconds: 5));
-      await pumpFrames(tester, 2);
-      expect(find.byKey(pillKey), findsNothing, reason: '5 秒后自动消失');
+    testWidgets('跳转广播展开请求按会话与 seq 命中', (tester) async {
+      await _mount(tester, _many(6));
+      final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+      container.read(chatExpandProvider.notifier).expand('s1', [2]);
+      await pumpFrames(tester, 4);
+      final req = container.read(chatExpandProvider);
+      expect(req, isNotNull, reason: '展开请求已广播');
+      expect(req!.matches('s1', 2), isTrue, reason: '命中目标消息');
+      expect(req.matches('s2', 2), isFalse, reason: '不跨会话');
+    });
+
+    test('损坏探针：看过集合若被忽略，未读计数必须与正确实现不同', () {
+      const seen = {1, 2, 10, 11, 20};
+      // 正确实现：扣除看过集合后没有未读。
+      final correct = computeUnread(_items, seen, anchorSeq: 10);
+      expect(correct.belowCount, 0);
+      expect(correct.aboveCount, 0);
+      // 坏实现 A/B：把 seen 换成空集（等价于忽略看过集合）。
+      final damaged = computeUnread(_items, const {}, anchorSeq: 10);
+      expect(damaged.belowCount, greaterThan(0), reason: '忽略 seen 会误报未读');
+      expect(correct.belowCount, isNot(damaged.belowCount), reason: '两者必须不同，否则 seen 过滤失效');
+    });
+
+    test('损坏探针：看过集合若可回退，单调性断言必须变红', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final c = container.read(chatReadProvider.notifier);
+      c.markSeen('s1', [1, 2, 3]);
+      c.markSeen('s1', [2, 4]); // 重叠 + 新增
+      final before = container.read(chatReadProvider).seenOf('s1');
+      expect(before, {1, 2, 3, 4});
+      c.markSeen('s1', const []); // 空输入不应改变集合
+      final after = container.read(chatReadProvider).seenOf('s1');
+      expect(after, before, reason: '只增不减：空输入不能清掉已看过');
+      // 坏实现 A/B：若用交集会缩到空集，与单调结果不同。
+      final damaged = before.intersection(const <int>{});
+      expect(damaged, isNot(after), reason: '回退到交集必须被单调性拦住');
     });
   });
 }

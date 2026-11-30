@@ -4,8 +4,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../state/chat_expand.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../chat_rows.dart';
@@ -26,16 +28,20 @@ import 'stream_row.dart';
 /// 直接展开会把摘要行顶上去。这里自己驱动展开动画,每一帧在布局之前把
 /// 滚动位置补回长出来的高度:摘要行不动,内容向下展开。上面的内容不够
 /// 一屏时滚到顶就停(不留空白),摘要行只上移到顶上内容允许的位置。
-class TurnProcess extends StatefulWidget {
+class TurnProcess extends ConsumerStatefulWidget {
   const TurnProcess({
     super.key,
     required this.row,
+    this.sessionId,
     required this.buildRow,
     required this.gapBefore,
     this.settle = false,
   });
 
   final TurnProcessRow row;
+
+  /// 会话标识:跳回未读时按它判断展开请求是否属于本会话。
+  final String? sessionId;
 
   /// 这一轮刚在眼前结束:先按展开的样子出现,再收成摘要。
   final bool settle;
@@ -47,7 +53,7 @@ class TurnProcess extends StatefulWidget {
   final double Function(ChatRow row, ChatRow? previous) gapBefore;
 
   @override
-  State<TurnProcess> createState() => _TurnProcessState();
+  ConsumerState<TurnProcess> createState() => _TurnProcessState();
 }
 
 /// 摘要:`已完成 · 12 次工具调用 · 2 条消息`;只有几段思考时 `已完成 · 3 段思考`。
@@ -61,7 +67,7 @@ String turnProcessLabel(TurnProcessRow row) {
   ].join(' · ');
 }
 
-class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStateMixin {
+class _TurnProcessState extends ConsumerState<TurnProcess> with SingleTickerProviderStateMixin {
   late final AnimationController _reveal = AnimationController(vsync: this, duration: AppMotion.collapse)
     ..addListener(_holdHeader)
     ..addStatusListener((status) {
@@ -86,6 +92,30 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
   late bool _settling = widget.settle;
 
   bool get _open => _reveal.status == AnimationStatus.forward || _reveal.status == AnimationStatus.completed;
+
+  /// 已处理的展开请求序号；本机手动收起后不被同一请求再次展开。
+  int _lastHandledExpandSerial = 0;
+
+  /// 若请求指向本过程行里的消息且未处理过,展开让它露出来。
+  void _maybeExpandForRequest(ChatExpandRequest? request) {
+    final sessionId = widget.sessionId;
+    if (request == null || sessionId == null) return;
+    if (request.serial <= _lastHandledExpandSerial) return;
+    if (!rowSeqs(widget.row.rows).any((seq) => request.matches(sessionId, seq))) return;
+    _lastHandledExpandSerial = request.serial;
+    if (!_open) _toggle();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // 跳回未读时若目标消息收在本过程行里,展开让它露出来。
+    ref.listen(chatExpandProvider, (previous, request) {
+      _maybeExpandForRequest(request);
+    });
+    // 广播可能早于本行进入树；读一次当前请求，不错过。
+    _maybeExpandForRequest(ref.read(chatExpandProvider));
+  }
 
   @override
   void didChangeDependencies() {
