@@ -276,8 +276,16 @@ class _ThinkingPillState extends State<ThinkingPill> {
     // 开时监听外层列表滚动,帧后复查本块可见性。这里不建立对开关的重建依赖,
     // 只读一次;设置项改动时用户已离开聊天页,回来重建后生效。
     final container = _container;
-    final enabled =
-        container != null && container.read(settingsProvider.select((s) => s.collapseThinkingOffscreen));
+    var enabled = false;
+    if (container != null) {
+      try {
+        enabled = container.read(settingsProvider.select((s) => s.collapseThinkingOffscreen));
+      } catch (_) {
+        // 没有 SharedPreferences 实现的环境(如未 mock 的 golden 测试)读不到设置,
+        // 按默认关处理:不挂滚动监听,与引入本项前完全一致。
+        enabled = false;
+      }
+    }
     final outer = enabled ? Scrollable.maybeOf(context)?.position : null;
     if (!identical(outer, _outerPosition) || enabled != _offscreenCollapseEnabled) {
       _outerPosition?.removeListener(_onOuterScroll);
