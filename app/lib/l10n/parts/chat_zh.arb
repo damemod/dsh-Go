@@ -771,5 +771,21 @@
         "type": "String"
       }
     }
+  },
+  "chatUnreadAbove": "上方 {count} 条未读",
+  "@chatUnreadAbove": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatUnreadAboveAtLeast": "上方至少 {count} 条未读",
+  "@chatUnreadAboveAtLeast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

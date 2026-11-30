@@ -3069,6 +3069,22 @@
       }
     }
   },
+  "chatUnreadAbove": "上方 {count} 条未读",
+  "@chatUnreadAbove": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatUnreadAboveAtLeast": "上方至少 {count} 条未读",
+  "@chatUnreadAboveAtLeast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "commonCancel": "取消",
   "commonRetry": "重试",
   "commonClose": "关闭",

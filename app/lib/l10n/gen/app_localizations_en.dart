@@ -5144,6 +5144,16 @@ class L10nEn extends L10n {
   }
 
   @override
+  String chatUnreadAbove(int count) {
+    return '$count unread above';
+  }
+
+  @override
+  String chatUnreadAboveAtLeast(int count) {
+    return 'At least $count unread above';
+  }
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override

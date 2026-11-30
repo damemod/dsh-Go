@@ -4826,6 +4826,16 @@ class L10nZh extends L10n {
   }
 
   @override
+  String chatUnreadAbove(int count) {
+    return '上方 $count 条未读';
+  }
+
+  @override
+  String chatUnreadAboveAtLeast(int count) {
+    return '上方至少 $count 条未读';
+  }
+
+  @override
   String get commonCancel => '取消';
 
   @override
