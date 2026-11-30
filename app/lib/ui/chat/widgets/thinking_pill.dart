@@ -209,7 +209,8 @@ class _ThinkingPillState extends State<ThinkingPill> {
     RenderBox? viewport;
     RenderObject? node = box.parent;
     while (node != null) {
-      if (node is RenderAbstractViewport && node is RenderBox) viewport = node;
+      final RenderBox? boxNode = node is RenderBox ? node : null;
+      if (boxNode != null && node is RenderAbstractViewport) viewport = boxNode;
       node = node.parent;
     }
     if (viewport == null) return;
