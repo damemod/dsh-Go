@@ -17,6 +17,80 @@ import '../../theme/theme.dart';
 import '../secret_mask.dart';
 import 'message_menu.dart';
 
+/// The word picked on the previous double-tap, in global screen coordinates.
+///
+/// Kept across the first tap of the next double-tap: that tap collapses the
+/// region before the select-word event arrives, so the old word's endpoints
+/// must be remembered here. Deliberately free of any region/gesture/context
+/// reference, so the same value can later be stored per conversation instead
+/// of per message without rewriting this logic.
+class SelectionAnchor {
+  const SelectionAnchor(this.start, this.end);
+
+  final Offset start;
+  final Offset end;
+
+  bool get isCollapsed => start == end;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SelectionAnchor && other.start == start && other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+}
+
+/// Reading order on screen: top-to-bottom, then left-to-right within a line.
+/// [lineTolerance] folds the tiny baseline jitter of one text line into "same
+/// line" so the x comparison decides.
+int compareReading(Offset a, Offset b, [double lineTolerance = 2.0]) {
+  if (a.dy < b.dy - lineTolerance) return -1;
+  if (a.dy > b.dy + lineTolerance) return 1;
+  if (a.dx < b.dx) return -1;
+  if (a.dx > b.dx) return 1;
+  return 0;
+}
+
+/// The range after extending [anchor] to [point], as [lo, hi] in reading order.
+///
+/// Keeps the end farthest from [point] and moves the near end to [point],
+/// which maximises the range. A [point] already inside (or on) the anchor's
+/// range leaves it untouched, so anchoring inside a selection never shrinks it.
+List<Offset> anchorRange(SelectionAnchor anchor, Offset point) {
+  final order = compareReading(anchor.start, anchor.end);
+  final lo = order <= 0 ? anchor.start : anchor.end;
+  final hi = order <= 0 ? anchor.end : anchor.start;
+  if (compareReading(point, lo) <= 0) return [point, hi];
+  if (compareReading(point, hi) >= 0) return [lo, point];
+  return [lo, hi];
+}
+
+/// Remembers the last picked word and turns the next pick into a range anchor.
+///
+/// Pure state: no region, no gesture, no timing heuristic. The caller feeds it
+/// the selection after each pick and consumes the returned range when a cached
+/// selection should be extended.
+class SelectionAnchorController {
+  SelectionAnchor? _anchor;
+  SelectionAnchor? get anchor => _anchor;
+
+  /// Returns the extended range when a cached non-collapsed selection exists
+  /// (a second double-tap), otherwise null.
+  List<Offset>? onSelectWord(Offset point) {
+    final cached = _anchor;
+    _anchor = null;
+    if (cached != null && !cached.isCollapsed) return anchorRange(cached, point);
+    return null;
+  }
+
+  /// Stores a freshly picked selection as the candidate for the next anchor.
+  void remember(SelectionAnchor? current) {
+    _anchor = (current != null && !current.isCollapsed) ? current : null;
+  }
+
+  void clear() => _anchor = null;
+}
+
 /// A message's text, selectable where it is: a long-press selects the word
 /// under the finger, the handles drag the range. The toolbar over the
 /// selection offers copy, quote ([onQuote]), share, read aloud, more ([onMore],
@@ -163,8 +237,32 @@ class _MessageEdgeSelection extends StaticSelectionContainerDelegate {
   late ValueListenable<SelectableRegionSelectionStatus> status;
   bool _stepping = false;
 
+  /// The word picked on the last double-tap, kept across the first tap of the
+  /// next one (which collapses the region before the select-word event lands).
+  final _anchor = SelectionAnchorController();
+
   @override
   SelectionResult dispatchSelectionEvent(SelectionEvent event) {
+    // An explicit clear (toolbar, quote, edit, more) also drops the anchor.
+    if (event is ClearSelectionEvent) {
+      _anchor.clear();
+      return super.dispatchSelectionEvent(event);
+    }
+    if (event is SelectWordSelectionEvent) {
+      final cached = _anchor.anchor;
+      final wasAnchoring = cached != null && !cached.isCollapsed;
+      final result = super.dispatchSelectionEvent(event);
+      final extended = _anchor.onSelectWord(event.globalPosition);
+      if (wasAnchoring && extended != null) {
+        // Rebuild the range in one pass: move start and end of the freshly
+        // picked word to the cached far edge and the tap. super (not this
+        // override) so the edge-scroll band below does not fight the anchor.
+        super.dispatchSelectionEvent(SelectionEdgeUpdateEvent.forStart(globalPosition: extended[0]));
+        super.dispatchSelectionEvent(SelectionEdgeUpdateEvent.forEnd(globalPosition: extended[1]));
+      }
+      _anchor.remember(_readAnchor());
+      return result;
+    }
     final result = super.dispatchSelectionEvent(event);
     if (event is! SelectionEdgeUpdateEvent || result == SelectionResult.pending) return result;
 
@@ -201,6 +299,34 @@ class _MessageEdgeSelection extends StaticSelectionContainerDelegate {
       );
     }
     return SelectionResult.pending;
+  }
+
+  /// The selected word's two endpoints in global coordinates, read back from
+  /// the selectables the delegate currently owns. Uses the same coordinate
+  /// transform as the framework's own selection geometry (:_updateLastSelection
+  /// EdgeLocationsFromGeometries), so the cached endpoints stay comparable with
+  /// the globalPosition carried by later select-word events.
+  SelectionAnchor? _readAnchor() {
+    final s = currentSelectionStartIndex;
+    final e = currentSelectionEndIndex;
+    if (s < 0 || e < 0 || s >= selectables.length || e >= selectables.length) return null;
+    final startSelectable = selectables[s];
+    final endSelectable = selectables[e];
+    final startPoint = startSelectable.value.startSelectionPoint;
+    final endPoint = endSelectable.value.endSelectionPoint;
+    if (startPoint == null || endPoint == null) return null;
+    // The framework stores the handle's baseline; lift it to the line centre
+    // so the cached y matches the globalPosition of a tap on that line.
+    final start = MatrixUtils.transformPoint(
+      startSelectable.getTransformTo(null),
+      startPoint.localPosition + Offset(0, -startPoint.lineHeight / 2),
+    );
+    final end = MatrixUtils.transformPoint(
+      endSelectable.getTransformTo(null),
+      endPoint.localPosition + Offset(0, -endPoint.lineHeight / 2),
+    );
+    if (!start.isFinite || !end.isFinite) return null;
+    return SelectionAnchor(start, end);
   }
 }
 
