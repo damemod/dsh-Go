@@ -1,8 +1,8 @@
 // 限高内滚验收:展开的思考正文超过约半屏时块内滚动,外层列表不跟着走。
 //
 // 只夹展开态,实时窗口(active)不经过限高——那一段本来就越短越清楚。
-// 用户已裁决 chaining(滚动越界传递)暂定不做,所以这里也断言:块内滚动
-// 不驱动外层,且没有把越界增量转发给外层的通道。
+// 块内未到头的滚动不驱动外层;到头后的纵向越界增量由 OverscrollForwarder
+// 转发给外层,本文件只覆盖未到头的情形。
 
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart';

@@ -16,6 +16,7 @@ import '../../../state/cot_translation_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/thinking_fullscreen_state.dart';
 import '../../common/expand_reveal.dart';
+import '../../common/overscroll_forwarder.dart';
 import '../../common/pressable.dart';
 import '../../common/smooth_size.dart';
 import '../../common/think_glyph.dart';
@@ -467,12 +468,8 @@ class _ThinkingPillState extends State<ThinkingPill> {
   }
 }
 
-/// 展开全文的限高内滚:超过约半屏就在块内滚,外层列表不动。只夹展开态,
-/// 实时窗口不经过这里。
-///
-/// 刻意**不**接滚动越界传递(外层 OverscrollForwarder 那种到头 jumpTo 外层):
-/// 用户已裁决 chaining 暂定不做,超长块优先靠限高本身解决。外层两个监听首行
-/// `if (n.depth != 0) return false` 也会丢掉块内冒泡,这里保持纯限高内滚。
+/// 展开全文的限高内滚:超过约半屏就在块内滚;块内滚到头后继续拖,未消费的
+/// 纵向越界增量交给外层列表(OverscrollForwarder)。只夹展开态,实时窗口不经过这里。
 class _ScrollCapped extends StatelessWidget {
   const _ScrollCapped({
     required this.controller,
@@ -501,7 +498,13 @@ class _ScrollCapped extends StatelessWidget {
         // 正文仍从文本列起始;回顶箭头用 Positioned 叠放,不参与 sizing。
         ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxHeight),
-          child: SingleChildScrollView(controller: controller, padding: const EdgeInsets.only(right: 2), child: child),
+          child: OverscrollForwarder(
+            child: SingleChildScrollView(
+              controller: controller,
+              padding: const EdgeInsets.only(right: 2),
+              child: child,
+            ),
+          ),
         ),
         Positioned(
           right: 4,
