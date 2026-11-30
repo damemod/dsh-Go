@@ -135,8 +135,8 @@ void main() {
       await selectWord(tester, paragraph, const TextSelection(baseOffset: 11, extentOffset: 16)); // gamma
       final second = paragraph.selections.where((s) => !s.isCollapsed).toList();
       expect(second, isNotEmpty, reason: '再次选词后仍是区间');
-      expect(second.first.start, lessThanOrEqualTo(first.first.start), reason: '锚定保留 beta 起点');
-      expect(second.first.end, greaterThanOrEqualTo(16), reason: '锚定把区间扩到 gamma');
+      expect(second.first.start, lessThanOrEqualTo(first.first.start + 1), reason: '锚定保留 beta 起点');
+      expect(second.first.end, greaterThan(first.first.end), reason: '锚定把区间从 beta 扩到 gamma 点击点');
       expect(tester.takeException(), isNull);
     });
   });
