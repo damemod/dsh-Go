@@ -131,7 +131,7 @@ void main() {
       );
 
       final beta = paragraph.getBoxesForSelection(const TextSelection(baseOffset: 6, extentOffset: 10)).single;
-      await doubleTap(tester, paragraph.localToGlobal(beta.center));
+      await doubleTap(tester, paragraph.localToGlobal(beta.toRect().center));
       await copyFromToolbar(tester);
       expect(copied.single, 'beta', reason: '首次双击是普通选词');
 
@@ -140,7 +140,7 @@ void main() {
       copied.clear();
 
       final gamma = paragraph.getBoxesForSelection(const TextSelection(baseOffset: 11, extentOffset: 16)).single;
-      await doubleTap(tester, paragraph.localToGlobal(gamma.center));
+      await doubleTap(tester, paragraph.localToGlobal(gamma.toRect().center));
       await copyFromToolbar(tester);
       expect(copied.single, contains('beta'), reason: '锚定保留最远的一端');
       expect(copied.single, contains('gamma'), reason: '锚定把近端扩到第二次点击处');
