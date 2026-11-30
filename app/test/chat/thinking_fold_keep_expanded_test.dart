@@ -3,9 +3,11 @@
 // 写回公共状态,再重建仍保持收起(不做成"永远不收");多块按稳定标识各存各的。
 // 用真实 KeyedSubtree key 变化模拟 fold 的 State 销毁重建,不断言私有字段。
 
+import 'package:dsh_app/state/thinking_fullscreen_state.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -90,4 +92,30 @@ void main() {
     await pumpFrames(tester, 8);
     expect(find.byType(MarkdownBody), findsOneWidget, reason: '按稳定标识各存各的:第一块展开、第二块收起');
   });
+
+  // 损坏实现探针：模拟"外部展开态没写进去/读回失败"这一真实回归的物理表现，
+  // 确认跨 fold 读回断言依赖公共状态、不是恒绿。实现代码零改动。
+  testWidgets('损坏探针：跨 fold 读回断言拦得住外部展开态丢失', (tester) async {
+    await tester.pumpWidget(_app('m4.1', streaming: true));
+    await pumpFrames(tester, 4);
+    await _expand(tester);
+    expect(_body, findsOneWidget, reason: '基线：展开成功');
+
+    // 模拟坏实现：外部状态没存上(等于 setExpanded 失效)。
+    final context = tester.element(find.byType(ThinkingPill));
+    final container = ProviderScope.containerOf(context, listen: false);
+    container.read(thinkingFullscreenProvider.notifier).setExpanded('m4.1', false);
+
+    // fold 重建：坏状态下读不到展开态,块应收起。
+    await tester.pumpWidget(_app('m4.1#r', streaming: false));
+    await pumpFrames(tester, 8);
+    var caught = false;
+    try {
+      expect(_body, findsOneWidget);
+    } on TestFailure {
+      caught = true;
+    }
+    expect(caught, isTrue, reason: '跨 fold 读回断言必须能拦住外部展开态丢失的回归');
+  });
+
 }
