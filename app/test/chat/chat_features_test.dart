@@ -35,6 +35,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/harness.dart';
 import 'support/sample_chat.dart';
 
+/// find.byIcon(AppIcons.send) 会同时命中聊天里的回顶胶囊（同码点、size 16）。
+/// 发送按钮的图标恒为 size 20，用它精确定位发送键，避免歧义。
+Finder _sendButton() => find.byWidgetPredicate(
+      (w) => w is Icon && w.icon == AppIcons.send && w.size == 20,
+    );
+
 ChatTranscript _fixture() {
   final transcript = ChatTranscript();
   for (final line in File('test/chat/fixtures/follow_file_changes.jsonl').readAsLinesSync()) {
@@ -287,7 +293,7 @@ void main() {
       expect(find.byType(SlashPalette), findsNothing);
 
       await tester.enterText(field, '/permission read-only');
-      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.tap(_sendButton());
       await pumpFrames(tester, 3);
       expect(chat.commandLines, ['/compact', '/permission read-only']);
       expect(chat.sent, isEmpty, reason: 'commands never become prompts');
@@ -296,7 +302,7 @@ void main() {
       await tester.enterText(field, '/sdcard/notes.txt 总结一下');
       await pumpFrames(tester, 2);
       expect(find.byType(SlashPalette), findsNothing);
-      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.tap(_sendButton());
       await pumpFrames(tester, 2);
       expect(chat.sent, ['/sdcard/notes.txt 总结一下']);
     });
@@ -345,7 +351,7 @@ void main() {
       // Sending still resolves the complete command line, independent of
       // where the cursor was left while editing it.
       controller.value = const TextEditingValue(text: '/comp', selection: TextSelection.collapsed(offset: 0));
-      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.tap(_sendButton());
       await pumpFrames(tester, 3);
       expect(harness.controllers['s1']!.commandLines, ['/compact']);
       expect(controller.text, isEmpty);
@@ -358,7 +364,7 @@ void main() {
 
       await tester.enterText(field, '/model');
       await tester.pump();
-      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.tap(_sendButton());
       await pumpFrames(tester, 6);
       expect(find.text('选择模型'), findsOneWidget);
       await tester.tap(find.byType(SheetDragHandle));
@@ -366,7 +372,7 @@ void main() {
 
       await tester.enterText(field, '/新');
       await tester.pump();
-      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.tap(_sendButton());
       await pumpFrames(tester, 6);
       final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
       expect(container.read(currentSessionProvider), isNull);
@@ -378,7 +384,7 @@ void main() {
       await pumpChat(tester, harness);
       await tester.enterText(find.byType(TextField), '/compact');
       await tester.pump();
-      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.tap(_sendButton());
       await pumpFrames(tester, 4);
       expect(harness.sessions.creates, 1);
       expect(harness.controllers['fresh']!.commandLines, ['/compact']);
