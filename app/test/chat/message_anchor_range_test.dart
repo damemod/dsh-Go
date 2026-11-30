@@ -1,11 +1,10 @@
 // 再次双击锚定：双击选中一个词，间隔后再次双击远处，把选区扩到点击点。
-// 核心不变量是纯坐标逻辑（稳、可独立断言），另有一个真实双击的 widget 测试
+// 核心不变量是纯坐标逻辑（稳、可独立断言），另有一个选词事件的 widget 测试
 // 覆盖 delegate 桥接。
 
 import 'package:dsh_app/ui/chat/widgets/message_selection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -90,61 +89,55 @@ void main() {
     });
   });
 
-  group('delegate 桥接（真实双击）', () {
+  group('delegate 桥接（选词事件）', () {
+    // Scrollable 是必需的：MessageSelection 只在有祖先 Scrollable 时挂自己的
+    // delegate（message_selection.dart:139-152），真实聊天里消息就在列表里。
     Widget message() => testApp(
-      Scaffold(
-        body: Padding(
-          padding: const EdgeInsets.all(24),
-          child: MessageSelection(text: _words, child: Text(_words, key: const ValueKey('text'))),
-        ),
+      ListView(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: MessageSelection(text: _words, child: Text(_words, key: const ValueKey('text'))),
+          ),
+        ],
       ),
     );
 
-    List<String> clipboard(WidgetTester tester) {
-      final copied = <String>[];
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
-        return null;
-      });
-      return copied;
+    SelectionContainerDelegate delegate(WidgetTester tester) => tester.widget<SelectionContainer>(
+      find.ancestor(
+        of: find.byKey(const ValueKey('text')),
+        matching: find.byType(SelectionContainer),
+      ).first,
+    ).delegate!;
+
+    // 把双击的选词那一击直接派给 delegate：绕开手势层的连续点计数和 toolbar
+    // 复制会清空选区的干扰，精确验证 delegate 的“缓存→锚定重建”这一环。
+    Future<void> selectWord(WidgetTester tester, RenderParagraph paragraph, TextSelection range) async {
+      final box = paragraph.getBoxesForSelection(range).single.toRect();
+      delegate(tester).dispatchSelectionEvent(
+        SelectWordSelectionEvent(globalPosition: paragraph.localToGlobal(box.center)),
+      );
+      await tester.pump();
     }
 
-    Future<void> copyFromToolbar(WidgetTester tester) async {
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(TextSelectionToolbarTextButton, '复制'));
-      await tester.pumpAndSettle();
-    }
-
-    Future<void> doubleTap(WidgetTester tester, Offset at) async {
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.tapAt(at);
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets('首次双击只选一个词，再次双击远处把区间扩过去', (tester) async {
-      final copied = clipboard(tester);
+    testWidgets('首次选词只选一个词，再次选词把区间扩到点击点', (tester) async {
       await tester.pumpWidget(message());
       await tester.pump();
       final paragraph = tester.renderObject<RenderParagraph>(
         find.byWidgetPredicate((w) => w is RichText && w.text.toPlainText() == _words),
       );
 
-      final beta = paragraph.getBoxesForSelection(const TextSelection(baseOffset: 6, extentOffset: 10)).single;
-      await doubleTap(tester, paragraph.localToGlobal(beta.toRect().center));
-      await copyFromToolbar(tester);
-      expect(copied.single, 'beta', reason: '首次双击是普通选词');
+      await selectWord(tester, paragraph, const TextSelection(baseOffset: 6, extentOffset: 10)); // beta
+      final first = paragraph.selections.where((s) => !s.isCollapsed).toList();
+      expect(first, isNotEmpty, reason: '首次选词产生选区');
+      expect(paragraph.text.toPlainText().substring(first.first.start, first.first.end), 'beta');
 
-      // 间隔超过连续点窗口，避免 consecutiveTapCount 累加到 3/4。
-      await tester.pump(const Duration(milliseconds: 500));
-      copied.clear();
-
-      final gamma = paragraph.getBoxesForSelection(const TextSelection(baseOffset: 11, extentOffset: 16)).single;
-      await doubleTap(tester, paragraph.localToGlobal(gamma.toRect().center));
-      await copyFromToolbar(tester);
-      expect(copied.single, contains('beta'), reason: '锚定保留最远的一端');
-      expect(copied.single, contains('gamma'), reason: '锚定把近端扩到第二次点击处');
+      await selectWord(tester, paragraph, const TextSelection(baseOffset: 11, extentOffset: 16)); // gamma
+      final second = paragraph.selections.where((s) => !s.isCollapsed).toList();
+      expect(second, isNotEmpty, reason: '再次选词后仍是区间');
+      expect(second.first.start, lessThanOrEqualTo(first.first.start), reason: '锚定保留 beta 起点');
+      expect(second.first.end, greaterThanOrEqualTo(16), reason: '锚定把区间扩到 gamma');
       expect(tester.takeException(), isNull);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+    });
   });
 }
