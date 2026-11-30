@@ -127,6 +127,12 @@ class InterfacePage extends ConsumerWidget {
               value: settings.hardwareEnterSends,
               onChanged: (v) => unawaited(ref.read(settingsProvider.notifier).setHardwareEnterSends(v)),
             ),
+            SettingsSwitchTile(
+              spot: Spots.collapseThinkingOffscreen,
+              subtitle: l10n.hubCollapseThinkingOffscreenHint,
+              value: settings.collapseThinkingOffscreen,
+              onChanged: (v) => unawaited(ref.read(settingsProvider.notifier).setCollapseThinkingOffscreen(v)),
+            ),
           ],
         ),
         SettingsSection(

@@ -966,6 +966,12 @@ abstract final class Spots {
     title: (l) => l.hubHardwareEnterSends,
     keywords: (l) => l.hubHardwareEnterSendsHint,
   );
+  static final collapseThinkingOffscreen = SettingSpot(
+    'collapse-thinking-offscreen',
+    page: SettingsPageId.interface,
+    title: (l) => l.hubCollapseThinkingOffscreen,
+    keywords: (l) => l.hubCollapseThinkingOffscreenHint,
+  );
   static final chatSuggestions = SettingSpot(
     'chat-suggestions',
     page: SettingsPageId.interface,
@@ -1294,6 +1300,7 @@ final _rows = <SettingSpot>[
   Spots.workshop,
   Spots.uiMode,
   Spots.hardwareEnterSends,
+  Spots.collapseThinkingOffscreen,
   Spots.chatSuggestions,
   Spots.quickPanel,
   Spots.tableTint,

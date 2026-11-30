@@ -5,6 +5,7 @@
 import 'dart:typed_data';
 
 import 'package:dsh_app/state/attachments.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
 import 'package:dsh_app/ui/chat/widgets/assistant_message.dart';
 import 'package:dsh_app/ui/chat/widgets/notice_row.dart';
@@ -121,13 +122,19 @@ Widget _sheet() {
 void main() {
   setUpAll(loadTestFonts);
 
+  // 思考块展开态会读设置开关。用不落盘的 TestSettings 替掉真实 controller,
+  // 避免它的依赖链在无平台通道的测试里读 SharedPreferences。
+  final settingsOverride = settingsProvider.overrideWith(() => TestSettings());
+
   for (final brightness in Brightness.values) {
     final suffix = brightness == Brightness.dark ? 'dark' : 'light';
     testWidgets('chat components ($suffix)', (tester) async {
       usePhoneView(tester);
       tester.view.physicalSize = const Size(780, 4200);
       mockClipboard(tester);
-      await tester.pumpWidget(testApp(Scaffold(body: _sheet()), brightness: brightness));
+      await tester.pumpWidget(
+        testApp(Scaffold(body: _sheet()), brightness: brightness, overrides: [settingsOverride]),
+      );
       for (final key in ['bash', 'edit', 'read']) {
         await tester.tap(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(InkWell)).first);
         await pumpFrames(tester, 2);

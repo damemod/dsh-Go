@@ -8,12 +8,14 @@ import 'dart:math' as math;
 import 'package:dsh_client/dsh_client.dart' show CotTranslationLimits;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../../state/cot_translation_state.dart';
 import '../../../state/sessions_state.dart';
+import '../../../state/settings_state.dart';
 import '../../../state/thinking_fullscreen_state.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/overscroll_forwarder.dart';
@@ -140,6 +142,17 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// 全屏入口不出现,行为不变。
   ProviderContainer? _container;
 
+  /// 设置项:展开的思考块滚出可见视口后是否把展开态写回 false。关时不挂
+  /// 外层滚动监听,行为与引入本项前一致。
+  bool _offscreenCollapseEnabled = false;
+
+  /// 外层对话列表的滚动位置。开启时从这里监听滚动并判定本块可见性;取法与
+  /// OverscrollForwarder 相同(pill 的 context 在内层滚动之上,拿到的是外层)。
+  ScrollPosition? _outerPosition;
+
+  /// 一帧内至多排一次可见性复查:滚动每帧触发监听,复查在 frame 后统一做。
+  bool _offscreenCheckScheduled = false;
+
   /// Reasoning can grow while all four inputs to the header stay the same.
   (bool, bool, String, Widget?)? _headerInputs;
   late Widget _header;
@@ -171,6 +184,38 @@ class _ThinkingPillState extends State<ThinkingPill> {
     final position = _scrollController.position;
     final show = position.viewportDimension > 0 && position.pixels >= position.viewportDimension;
     if (_showJump.value != show) _showJump.value = show;
+  }
+
+  /// 外层对话列表滚动了:帧后统一复查本块是否滚出可见视口。滚动回调每帧多次,
+  /// 复查合并到 postFrame 一次;不展开或全屏冻结时直接跳过,零额外开销。
+  void _onOuterScroll() {
+    if (!_offscreenCollapseEnabled || !_expanded || _frozen || _offscreenCheckScheduled) return;
+    _offscreenCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _offscreenCheckScheduled = false;
+      if (!mounted || !_offscreenCollapseEnabled || !_expanded || _frozen) return;
+      _collapseIfOffscreen();
+    });
+  }
+
+  /// 用 RenderBox 在外层视口里的位置判断本块是否**完全**滚出可见区域:下沿越过
+  /// 视口顶、或上沿越过视口底。fold 后块仍在视口内时不成立,不误伤跨 fold 展开态。
+  /// 取本块往上最顶层的滚动视口作参照:块内 SingleChildScrollView 也是
+  /// RenderAbstractViewport,RenderAbstractViewport.of 会先撞上它,故沿 parent
+  /// 链记录最后一个;外层无论是 CustomScrollView 还是 SingleChildScrollView 都成立。
+  void _collapseIfOffscreen() {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !box.attached) return;
+    RenderBox? viewport;
+    RenderObject? node = box.parent;
+    while (node != null) {
+      final RenderBox? boxNode = node is RenderBox ? node : null;
+      if (boxNode != null && node is RenderAbstractViewport) viewport = boxNode;
+      node = node.parent;
+    }
+    if (viewport == null) return;
+    final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    if (top + box.size.height <= 0 || top >= viewport.size.height) _collapseExpanded();
   }
 
   @override
@@ -227,6 +272,19 @@ class _ThinkingPillState extends State<ThinkingPill> {
         _expanded = true;
       }
     }
+    // 滚出视口自动收缩:默认关时完全不挂外层滚动监听,行为与引入本项前一致。
+    // 开时监听外层列表滚动,帧后复查本块可见性。这里不建立对开关的重建依赖,
+    // 只读一次;设置项改动时用户已离开聊天页,回来重建后生效。
+    final container = _container;
+    final enabled =
+        container != null && container.read(settingsProvider.select((s) => s.collapseThinkingOffscreen));
+    final outer = enabled ? Scrollable.maybeOf(context)?.position : null;
+    if (!identical(outer, _outerPosition) || enabled != _offscreenCollapseEnabled) {
+      _outerPosition?.removeListener(_onOuterScroll);
+      _outerPosition = outer;
+      _offscreenCollapseEnabled = enabled;
+      outer?.addListener(_onOuterScroll);
+    }
     // 只取广播源、不建立重建依赖:贴底翻转很频繁,靠监听器定点通知即可,
     // 静止的展开块不因此重建。
     final scope =
@@ -272,6 +330,8 @@ class _ThinkingPillState extends State<ThinkingPill> {
   @override
   void dispose() {
     _pinnedNotifier?.removeListener(_onPinnedChanged);
+    _outerPosition?.removeListener(_onOuterScroll);
+    _outerPosition = null;
     _scrollController.removeListener(_onBlockScroll);
     _scrollController.dispose();
     _showJump.dispose();

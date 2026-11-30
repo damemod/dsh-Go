@@ -20412,6 +20412,18 @@ abstract class L10n {
   /// **'开启后，Shift+Enter 换行。屏幕键盘仍换行；Ctrl/⌘+Enter 始终可发送。'**
   String get hubHardwareEnterSendsHint;
 
+  /// No description provided for @hubCollapseThinkingOffscreen.
+  ///
+  /// In zh, this message translates to:
+  /// **'滚出视口收起思考'**
+  String get hubCollapseThinkingOffscreen;
+
+  /// No description provided for @hubCollapseThinkingOffscreenHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'展开的思考块滚出可视区域后自动收起。'**
+  String get hubCollapseThinkingOffscreenHint;
+
   /// No description provided for @hubQuickPanel.
   ///
   /// In zh, this message translates to:

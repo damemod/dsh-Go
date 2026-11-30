@@ -11670,6 +11670,12 @@ class L10nEn extends L10n {
       'When on, Shift+Enter inserts a new line. The on-screen keyboard keeps newlines; Ctrl/⌘+Enter always sends.';
 
   @override
+  String get hubCollapseThinkingOffscreen => 'Collapse offscreen thinking';
+
+  @override
+  String get hubCollapseThinkingOffscreenHint => 'Auto-collapse expanded thinking scrolled out of view.';
+
+  @override
   String get hubQuickPanel => 'Swipe-left shortcuts';
 
   @override
