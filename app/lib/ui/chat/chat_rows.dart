@@ -500,6 +500,25 @@ List<ChatRow> deriveRows({
   return rows;
 }
 
+/// 一行（含折叠过程行里的子行）出现的所有落定消息 seq。
+/// 折叠行本身没有自己的 seq，但子行里有要找的消息。
+Iterable<int> rowSeqs(List<ChatRow> rows) sync* {
+  for (final row in rows) {
+    switch (row) {
+      case UserRow(:final item):
+        yield item.seq;
+      case AssistantRow(:final item):
+        if (item.seq != null) yield item.seq!;
+      case NoticeRowData(:final item):
+        yield item.seq;
+      case TurnProcessRow(:final rows):
+        yield* rowSeqs(rows);
+      default:
+        break;
+    }
+  }
+}
+
 /// 回答自己的思考收进过程行:拆成只有思考的一条和只有正文的一条。
 (AssistantChatItem, AssistantChatItem) _splitReasoning(AssistantChatItem item) => (
   AssistantChatItem(

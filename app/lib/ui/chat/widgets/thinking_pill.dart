@@ -13,6 +13,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../state/chat_expand.dart';
 import '../../../state/cot_translation_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/settings_state.dart';
@@ -67,6 +68,8 @@ class ThinkingPill extends StatefulWidget {
     this.growIn = false,
     this.meta,
     this.blockId,
+    this.sessionId,
+    this.messageSeq,
   });
 
   final String reasoning;
@@ -74,6 +77,10 @@ class ThinkingPill extends StatefulWidget {
   /// 逐块标识:全屏查看用它存取块内滚动位置与当前显示文本。未传(酒馆等场景)
   /// 时全屏入口不出现,行为与从前一致。
   final String? blockId;
+
+  /// 会话与消息 seq:跳回未读时按它判断展开请求是否指向本思考块。
+  final String? sessionId;
+  final int? messageSeq;
 
   /// Shown after the label, as a role-play shows how long it has thought.
   final Widget? meta;
@@ -141,6 +148,24 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// 读写全屏临时状态的容器。golden 测试没有 ProviderScope 时为 null,
   /// 全屏入口不出现,行为不变。
   ProviderContainer? _container;
+
+  /// 跳回未读的展开请求订阅。无 ProviderScope 时为 null,行为不变。
+  ProviderSubscription<ChatExpandRequest?>? _expandSub;
+  ProviderContainer? _expandContainer;
+
+  /// 已经处理过的展开请求序号；避免手动收起后因重建被同一请求再次展开。
+  int _lastHandledExpandSerial = 0;
+
+  /// 若请求指向本思考块且未处理过,展开露出内容。
+  void _maybeExpandForRequest(ChatExpandRequest? request) {
+    final seq = widget.messageSeq;
+    final sessionId = widget.sessionId;
+    if (request == null || seq == null || sessionId == null) return;
+    if (request.serial <= _lastHandledExpandSerial) return;
+    if (!request.matches(sessionId, seq)) return;
+    _lastHandledExpandSerial = request.serial;
+    if (!_expanded) _toggleExpanded();
+  }
 
   /// 设置项:展开的思考块滚出可见视口后是否把展开态写回 false。关时不挂
   /// 外层滚动监听,行为与引入本项前一致。
@@ -262,6 +287,18 @@ class _ThinkingPillState extends State<ThinkingPill> {
     } on StateError {
       _container = null;
     }
+    // 跳回未读时若目标消息是本思考块,展开露出内容。这里手动订阅已有的
+    // container,不改成 ConsumerWidget —— 没有 ProviderScope 的场景照旧工作。
+    final expandContainer = _container;
+    if (!identical(expandContainer, _expandContainer)) {
+      _expandSub?.close();
+      _expandContainer = expandContainer;
+      _expandSub = expandContainer?.listen<ChatExpandRequest?>(chatExpandProvider, (previous, request) {
+        _maybeExpandForRequest(request);
+      });
+      // 折叠块刚展开时才进入树的思考块：主动读一次当前请求，不漏掉广播。
+      if (expandContainer != null) _maybeExpandForRequest(expandContainer.read(chatExpandProvider));
+    }
     // 首次依赖解析时读回公共状态层的展开态。fold 销毁重建后的新 State 会
     // 重新走到这里,按稳定标识读回之前存的展开态,不被整轮收起打断。
     if (!_expandedRestored) {
@@ -330,6 +367,7 @@ class _ThinkingPillState extends State<ThinkingPill> {
   @override
   void dispose() {
     _pinnedNotifier?.removeListener(_onPinnedChanged);
+    _expandSub?.close();
     _outerPosition?.removeListener(_onOuterScroll);
     _outerPosition = null;
     _scrollController.removeListener(_onBlockScroll);
