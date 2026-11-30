@@ -11022,6 +11022,12 @@ class L10nZh extends L10n {
   String get hubHardwareEnterSendsHint => '开启后，Shift+Enter 换行。屏幕键盘仍换行；Ctrl/⌘+Enter 始终可发送。';
 
   @override
+  String get hubCollapseThinkingOffscreen => '滚出视口收起思考';
+
+  @override
+  String get hubCollapseThinkingOffscreenHint => '展开的思考块滚出可视区域后自动收起。';
+
+  @override
   String get hubQuickPanel => '左滑快捷入口';
 
   @override

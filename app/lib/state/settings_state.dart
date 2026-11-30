@@ -25,6 +25,7 @@ class AppSettings {
     this.hardwareEnterSends = false,
     this.chatTextScale = 1.0,
     this.foldCompletedTurns = true,
+    this.collapseThinkingOffscreen = false,
     this.visualReplies = true,
     this.customProviderIds = const {},
     this.loaded = false,
@@ -67,6 +68,10 @@ class AppSettings {
   /// messages into one summary line above the answer (DSH Web's default).
   final bool foldCompletedTurns;
 
+  /// When on, an expanded thinking block that has scrolled fully out of the
+  /// visible viewport collapses back to its preview. Off leaves expansion intact.
+  final bool collapseThinkingOffscreen;
+
   /// Tell the local DSH it may answer with ```dsh-ui views (charts, cards,
   /// options): a section of the managed AGENTS.md, written at engine start.
   /// Off only drops the instructions; views that arrive are still drawn.
@@ -96,6 +101,7 @@ class AppSettings {
     bool? hardwareEnterSends,
     double? chatTextScale,
     bool? foldCompletedTurns,
+    bool? collapseThinkingOffscreen,
     bool? visualReplies,
     Set<String>? customProviderIds,
     bool? loaded,
@@ -112,6 +118,7 @@ class AppSettings {
     hardwareEnterSends: hardwareEnterSends ?? this.hardwareEnterSends,
     chatTextScale: chatTextScale ?? this.chatTextScale,
     foldCompletedTurns: foldCompletedTurns ?? this.foldCompletedTurns,
+    collapseThinkingOffscreen: collapseThinkingOffscreen ?? this.collapseThinkingOffscreen,
     visualReplies: visualReplies ?? this.visualReplies,
     customProviderIds: customProviderIds ?? this.customProviderIds,
     loaded: loaded ?? this.loaded,
@@ -138,6 +145,7 @@ class SettingsController extends Notifier<AppSettings> {
   static const _hardwareEnterKey = 'hardware_enter_sends';
   static const _chatTextScaleKey = 'chat_text_scale';
   static const _foldTurnsKey = 'fold_completed_turns';
+  static const _collapseThinkingOffscreenKey = 'collapse_thinking_offscreen';
   static const _visualRepliesKey = 'visual_replies';
   static const _secure = AppSecureStorage();
   late Future<void> _loaded;
@@ -186,6 +194,7 @@ class SettingsController extends Notifier<AppSettings> {
       hardwareEnterSends: prefs.getBool(_hardwareEnterKey) ?? false,
       chatTextScale: _knownScale(prefs.getDouble(_chatTextScaleKey)),
       foldCompletedTurns: prefs.getBool(_foldTurnsKey) ?? true,
+      collapseThinkingOffscreen: prefs.getBool(_collapseThinkingOffscreenKey) ?? false,
       visualReplies: prefs.getBool(_visualRepliesKey) ?? true,
       customProviderIds: providerIds,
       loaded: true,
@@ -283,6 +292,12 @@ class SettingsController extends Notifier<AppSettings> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_foldTurnsKey, value);
     state = state.copyWith(foldCompletedTurns: value);
+  }
+
+  Future<void> setCollapseThinkingOffscreen(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_collapseThinkingOffscreenKey, value);
+    state = state.copyWith(collapseThinkingOffscreen: value);
   }
 
   /// Takes effect at the next engine start (the instructions live in the
