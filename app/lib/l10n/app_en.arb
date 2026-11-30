@@ -1465,6 +1465,8 @@
   "chatTodoItemSemantics": "{content}, {state}",
   "chatMentionSemantics": "{kind}: {label}",
   "chatArtifactSemantics": "{name}, {description}",
+  "chatUnreadAbove": "{count} unread above",
+  "chatUnreadAboveAtLeast": "At least {count} unread above",
   "commonCancel": "Cancel",
   "commonRetry": "Retry",
   "commonClose": "Close",

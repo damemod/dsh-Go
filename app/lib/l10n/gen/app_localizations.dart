@@ -8882,6 +8882,18 @@ abstract class L10n {
   /// **'{name}，{description}'**
   String chatArtifactSemantics(String name, String description);
 
+  /// No description provided for @chatUnreadAbove.
+  ///
+  /// In zh, this message translates to:
+  /// **'上方 {count} 条未读'**
+  String chatUnreadAbove(int count);
+
+  /// No description provided for @chatUnreadAboveAtLeast.
+  ///
+  /// In zh, this message translates to:
+  /// **'上方至少 {count} 条未读'**
+  String chatUnreadAboveAtLeast(int count);
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:
