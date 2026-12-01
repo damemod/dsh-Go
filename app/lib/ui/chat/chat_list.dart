@@ -2165,6 +2165,10 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final dbgLead = leadingBoundary();
+    final dbgCorr = prependCorrection();
+    debugPrint('DBGDIM min=${minScrollExtent.toStringAsFixed(1)} max=${maxScrollExtent.toStringAsFixed(1)} '
+        'lead=${dbgLead?.toStringAsFixed(1)} corr=${dbgCorr.toStringAsFixed(1)} px=${pixels.toStringAsFixed(1)}');
     // The slivers now have actual geometry. Retry this layout at the same
     // readable row, without estimating heights or ending a drag/fling.
     final correction = prependCorrection();
