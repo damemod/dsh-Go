@@ -136,6 +136,15 @@ void main() {
 
     await _expand(tester);
 
+    final allScrollables = find.byType(Scrollable).evaluate();
+    debugPrint('DBG196 count=${allScrollables.length} parked=${parked.toStringAsFixed(1)}');
+    for (final e in allScrollables) {
+      final st = e.state as ScrollableState;
+      debugPrint(
+        'DBG196 w=${e.widget.runtimeType} px=${st.position.pixels.toStringAsFixed(1)} '
+        'max=${st.position.maxScrollExtent.toStringAsFixed(1)} min=${st.position.minScrollExtent.toStringAsFixed(1)}',
+      );
+    }
     expect(_outer(tester).pixels, closeTo(parked, 2));
     final block = _block(tester);
     expect(block.pixels, lessThan(24));
