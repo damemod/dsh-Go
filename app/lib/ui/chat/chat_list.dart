@@ -2173,6 +2173,9 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
     // readable row, without estimating heights or ending a drag/fling.
     final correction = prependCorrection();
     if (correction.abs() > precisionErrorTolerance) {
+      // prepend 的锚点由 prependCorrection 自己保持。同步清掉抬升标记,
+      // 否则下面那帧 correction 归零的重试会把抬升撤销补偿再算一次。
+      _wasLifted = false;
       correctBy(correction);
       return false;
     }
