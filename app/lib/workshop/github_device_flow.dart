@@ -54,8 +54,8 @@ class GitHubDeviceFlow {
     _api.close();
   }
 
-  Future<GitHubDeviceCode> requestCode(String clientId) async {
-    final m = await _form('/login/device/code', {'client_id': clientId, 'scope': ''});
+  Future<GitHubDeviceCode> requestCode(String clientId, {String scope = ''}) async {
+    final m = await _form('/login/device/code', {'client_id': clientId, 'scope': scope});
     if (const {'incorrect_client_credentials', 'device_flow_disabled'}.contains(m['error'])) {
       workshopInvalid('workshop_account_unconfigured');
     }

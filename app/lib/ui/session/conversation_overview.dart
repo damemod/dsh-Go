@@ -14,6 +14,7 @@ import '../../state/session_search.dart' show folderLabel;
 import '../../state/sessions_state.dart';
 import '../../plugins/native/native_state.dart';
 import '../chat/model_sheet.dart';
+import 'pull_request_panel.dart';
 import '../plugins/native/native_taps.dart' show runNativeAction;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -73,6 +74,8 @@ class ConversationOverview extends ConsumerWidget {
         const SizedBox(height: 12),
         SessionHero(sessionId: sessionId, title: null, gutter: 0),
         if (workspace != null) _Row(icon: AppIcons.workspace, label: l10n.shellPanelWorkspace, value: workspace),
+        // 会话工作区分支对应的 GitHub PR（有分支且能读到时才显示）。
+        if (workspace != null) PullRequestRow(sessionId: sessionId, under: false),
         _Row(
           key: const ValueKey('overview-model'),
           icon: AppIcons.model,
