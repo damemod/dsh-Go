@@ -117,7 +117,12 @@ class _MountDockState extends ConsumerState<MountDock> {
         ),
       ),
     );
-    return SlidingGlass(motion: widget.motion, tier: GlassTier.sheet, borderRadius: _radius, child: content);
+    return SlidingGlass(
+      motion: widget.motion,
+      tier: GlassTier.sheet,
+      borderRadius: MountDock._radius,
+      child: content,
+    );
   }
 
   Widget _header(BuildContext context, ThemeData theme) {
