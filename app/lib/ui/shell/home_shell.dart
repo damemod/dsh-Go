@@ -51,6 +51,7 @@ import 'adaptive/adaptive_layout.dart';
 import 'adaptive/adaptive_rail.dart';
 import 'adaptive/adaptive_scaffold.dart';
 import 'drawer_drag.dart';
+import 'mount_dock.dart';
 import 'quick_panel.dart';
 import 'session_search_page.dart' show showSessionSearch;
 import 'sessions_drawer.dart';
@@ -139,11 +140,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     MediaQuery.sizeOf(context).width - 56,
   );
 
-  /// [QuickPanel.width], plus what it covers on a phone on its side.
+  /// 挂载台宽度：约八成屏（右侧滑出的聚合面板，非常驻细轨）。
   double _quickPanelWidth(BuildContext context) => math.min(
-    (ref.read(currentSessionProvider) == null ? QuickPanel.width : QuickPanel.conversationWidth) +
-        MediaQuery.paddingOf(context).right,
-    MediaQuery.sizeOf(context).width - 56,
+    MediaQuery.sizeOf(context).width * 0.8,
+    MediaQuery.sizeOf(context).width - 28,
   );
 
   void _slideOpen(AnimationController side) {
@@ -447,9 +447,10 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                             animation: _quickPanel,
                             width: _quickPanelWidth(context),
                             fromRight: true,
-                            drawer: QuickPanel(
+                            drawer: MountDock(
                               motion: _quickPanel,
                               onOpen: _openDestination,
+                              onClose: _closeQuickPanel,
                               sessionId: _quickPanelOpen ? sessionId : null,
                             ),
                             onClose: _closeQuickPanel,
