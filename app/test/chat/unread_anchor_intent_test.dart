@@ -29,6 +29,8 @@ List<ChatItem> get _items => [
 
 const pillKey = ValueKey('unread-pill');
 
+final _t0 = DateTime(2026, 10, 23, 14, 30);
+
 // ── widget 夹具 ──────────────────────────────────────────────────────────────
 
 Future<ChatHarness> _mount(
@@ -232,6 +234,112 @@ void main() {
       // 坏实现 A/B：若用交集会缩到空集，与单调结果不同。
       final damaged = before.intersection(const <int>{});
       expect(damaged, isNot(after), reason: '回退到交集必须被单调性拦住');
+    });
+  });
+
+  group('跳转覆盖：折叠块与回收行', () {
+    // 折叠造数：一轮 completed 收进一行 TurnProcessRow（key=tp20），里面收
+    // 一条中间助手消息（seq 20，最早未读）和 8 个工具调用（seq 40..170），
+    // 最终回答 seq 180 留在外面；后面一轮新对话把列表拉长到远超视口。
+    ChatState foldedScenario() {
+      final trace = TurnTrace(
+        turn: 1,
+        startSeq: 20,
+        start: _t0,
+        spans: [TraceSpan(kind: TraceKind.model, step: 1, seq: 20, start: _t0)],
+        endSeq: 180,
+        end: _t0,
+        endReason: const TurnEndReason('completed'),
+      );
+      return ChatState(
+        loading: false,
+        turns: [trace],
+        items: [
+          assistant(20, '先清了一遍日志。'),
+          for (var i = 0; i < 8; i++)
+            ToolChatItem(
+              callId: 'c$i',
+              name: 'bash',
+              seq: 40 + i * 20,
+              arguments: '{"cmd":"echo $i"}',
+              status: ToolStatus.succeeded,
+            ),
+          assistant(180, '清完了。', isFinalAnswer: true),
+          user(190, '再看看另一处。'),
+          assistant(200, '另一处也没问题。'),
+          // 后面一大段普通消息，把上面的内容推出视口顶部。
+          for (var i = 21; i <= 30; i++) assistant(i * 10, '对方 $i ${'内容。' * 20}'),
+        ],
+      );
+    }
+
+    testWidgets('目标收在折叠块里：点胶囊跳到折叠行并展开，看过集合才更新', (tester) async {
+      await _mount(tester, foldedScenario());
+      final p = _position(tester);
+      // 先贴底：折叠块与 seq10 都在远端上方，行早已被回收。
+      p.jumpTo(p.maxScrollExtent);
+      await pumpFrames(tester, 8);
+      // 上方全部未看（只有底部几条进过视口），胶囊出现。
+      final finder = find.byKey(pillKey);
+      expect(finder, findsOneWidget, reason: '上方未读存在时胶囊出现');
+      // 折叠摘要行此刻不在布局里（已被回收）。
+      expect(find.byKey(const ValueKey('tp20')), findsNothing, reason: '跳转前折叠行远在布局窗口外');
+      final before = _seenOf(tester, 's1');
+      expect(before.contains(20), isFalse, reason: '前置：最早未读 seq20（收在折叠块里）从未进过视口');
+      await tester.tap(finder);
+      await pumpFrames(tester, 10);
+      // ① 跳转真的发生了：视口离开了底部。
+      final end = _position(tester);
+      expect(end.pixels, lessThan(end.maxScrollExtent - 200), reason: '跳转后离底');
+      // ② 折叠行被布局出来且在视口内（旧实现只查已布局正文段 children，
+      //    回收行场景直接 return，跳转不发生，这条必红）。
+      expect(find.byKey(const ValueKey('tp20')), findsOneWidget, reason: '目标折叠行进入布局');
+      final rowTop = tester.getTopLeft(find.byKey(const ValueKey('tp20'))).dy;
+      expect(rowTop, greaterThanOrEqualTo(0), reason: '折叠行在视口内（顶部之上）');
+      expect(rowTop, lessThan(tester.view.physicalSize.height / tester.view.devicePixelRatio), reason: '折叠行在视口内（底部之上）');
+      // ③ 副作用后置但确实执行：定位失败的坏实现会在副作用之前 return，看过集合不变。
+      final after = _seenOf(tester, 's1');
+      expect(after.contains(20), isTrue, reason: '跳转安排好后才标看过（折叠块内 seq20 已看过）');
+      expect(after.length, greaterThan(before.length), reason: '看过集合因这次跳转增长');
+      // ④ 展开请求已广播（TurnProcess 会在布局后响应并摊开该块）。
+      final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+      final req = container.read(chatExpandProvider);
+      expect(req, isNotNull, reason: '跳转广播展开请求');
+      expect(req!.matches('s1', 20), isTrue, reason: '展开请求命中折叠块内 seq20（TurnProcess 响应摊开）');
+    });
+
+    testWidgets('损坏探针：目标查找若只扫已布局正文段，折叠+回收场景必须变红', (tester) async {
+      // 直接钉旧实现的失败模式：不依赖内部方法，用等价行为对比——
+      // 若实现只在已布局 children 里找目标，此场景（折叠行在远端上方被回收）
+      // 的行为是「什么都不发生」。断言真实实现与之相反。
+      await _mount(tester, foldedScenario());
+      final p = _position(tester);
+      p.jumpTo(p.maxScrollExtent);
+      await pumpFrames(tester, 8);
+      expect(find.byKey(const ValueKey('tp20')), findsNothing, reason: '前置：折叠行不在布局里');
+      await tester.tap(find.byKey(pillKey));
+      await pumpFrames(tester, 10);
+      // 旧实现等价行为：pixels 不动 + seen 不变。真实实现两者都变。
+      expect(_position(tester).pixels, lessThan(_position(tester).maxScrollExtent), reason: '坏实现会原地不动');
+      expect(_seenOf(tester, 's1').contains(20), isTrue, reason: '坏实现 seen 不更新（定位失败在副作用之前 return）');
+    });
+
+    testWidgets('目标是被回收的普通消息行：跳转后该行进入视口且看过更新', (tester) async {
+      await _mount(tester, _many(30));
+      final p = _position(tester);
+      p.jumpTo(p.maxScrollExtent);
+      await pumpFrames(tester, 8);
+      expect(find.byKey(const ValueKey('a10')), findsNothing, reason: '前置：目标行已被回收');
+      await tester.tap(find.byKey(pillKey));
+      await pumpFrames(tester, 10);
+      final end = _position(tester);
+      expect(end.pixels, lessThan(end.maxScrollExtent - 200), reason: '跳转后显著离底');
+      expect(find.byKey(const ValueKey('a10')), findsOneWidget, reason: '目标行进入布局');
+      final top = tester.getTopLeft(find.byKey(const ValueKey('a10'))).dy;
+      expect(top, greaterThanOrEqualTo(0), reason: '目标行在视口内');
+      final seen = _seenOf(tester, 's1');
+      expect(seen.contains(10), isTrue, reason: '目标已看过（副作用后置且执行）');
+      expect(seen.contains(100), isFalse, reason: '远下方未看过的消息不因这次跳转直接被看过');
     });
   });
 }

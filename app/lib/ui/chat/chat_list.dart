@@ -642,49 +642,150 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
 
   /// 点右上胶囊：跳回最早未读点，并把视线之上那批未读一次性标为看过。
   /// 目标行若收在折叠过程行里，广播展开请求把那一段摊开。
+  ///
+  /// 布局行要么已被惰性列表回收（没有 RenderBox），要么分在历史段 /
+  /// 正文段两个 sliver 里，所以按 [_rows] 的行号直接定位，不依赖布局；
+  /// 已布局时用它的精确位置跳，回收时先按行高均值估一跳，等目标行被
+  /// 布局出来再校正。副作用全部挪到跳转确实安排好之后执行，定位失败
+  /// 时保留未读浮层，看过集合不动。
   void _jumpToEarliestUnread() {
     final snap = _unread.value;
     final seq = snap?.earliestAboveSeq;
     if (seq == null || !_scroll.hasClients) return;
+    final target = _locateSeqRow(seq);
+    if (target == null) return;
+    if (!_jumpToRow(target)) return;
+    // 跳转已安排好，才动状态：上方那批一次性看过（只看过的集合增，不
+    // 维护单独的未读状态）；只展开目标那条未读所在的折叠块（过程行 /
+    // 思考块会响应）；离底并收起浮层。
     final items = _builtState?.items ?? const <ChatItem>[];
-    final read = ref.read(chatReadProvider.notifier);
-    // 上方那批一次性看过；只看过的集合增，不维护单独的未读状态。
     final above = unreadSeqsAtOrBefore(items, ref.read(chatReadProvider).seenOf(widget.sessionId), seq);
-    read.markSeen(widget.sessionId, above);
-    // 只展开目标那一条未读所在的折叠块（过程行 / 思考块会响应）。
+    ref.read(chatReadProvider.notifier).markSeen(widget.sessionId, above);
     ref.read(chatExpandProvider.notifier).expand(widget.sessionId, [seq]);
     _pinned = false;
     _goingUp = false;
     _stopGlide();
     _dismissUnread();
-    RenderBox? target;
-    for (final row in _laidOutForwardRows(_rows, _split)) {
-      if (_rowSeq(row.key) == seq) {
-        target = row.body;
-        break;
+  }
+
+  /// 在 [_rows] 里找 [seq] 所在的行号：先找拥有该 seq 的消息行，找不到
+  /// 再找收着它的折叠过程行。覆盖两个段落，不依赖任何 RenderBox。
+  int? _locateSeqRow(int seq) {
+    for (var i = 0; i < _rows.length; i++) {
+      if (_rowSeq(_rows[i].key) == seq) return i;
+    }
+    for (var i = 0; i < _rows.length; i++) {
+      final row = _rows[i];
+      if (row is TurnProcessRow && rowSeqs(row.rows).contains(seq)) return i;
+    }
+    return null;
+  }
+
+  /// 把第 [index] 行带到视口顶（topInset + AppSpace.sm）。
+  ///
+  /// 行已布局：一次精确 jumpTo。行被回收：SliverList 只保留视口附近的
+  /// 行，先按已布局行的行高均值估一跳把它滚进布局窗口，帧后目标行有
+  /// 了精确位置再校正。两次都没安排成（行表与布局不再对应）返回 false，
+  /// 调用方保留现状。
+  bool _jumpToRow(int index) {
+    final viewport = _centerKey.currentContext?.findRenderObject()?.parent;
+    if (viewport is! RenderViewport || !viewport.hasSize) return false;
+    final position = _scroll.position;
+    final key = _rows[index].key;
+    final laidOut = _laidOutRowRect(key, viewport);
+    if (laidOut != null) {
+      _alignTop(laidOut.top);
+      return true;
+    }
+    int? minIndex;
+    int? maxIndex;
+    for (final row in _laidOutRows()) {
+      minIndex = minIndex == null ? row.index : math.min(minIndex!, row.index);
+      maxIndex = maxIndex == null ? row.index : math.max(maxIndex!, row.index);
+    }
+    if (minIndex == null || maxIndex == null) return false;
+    // 行高方差大（折叠摘要行 vs 长消息行），按行号均值外推不可靠；目标在
+    // 已布局范围之外时直接跳到对应端点（顶 / 底），端点必然把远端行带进
+    // 布局窗口，帧后按精确位置校正。区间内未布局（两段接缝处）同样保守
+    // 按方向取端点。
+    final towardTop = index < minIndex || (index <= maxIndex && index * 2 < minIndex + maxIndex);
+    final probe = towardTop ? position.minScrollExtent : position.maxScrollExtent;
+    // 大跨度跳转跨过两个 sliver 的段边界：段大小互换后，按旧段建的
+    // child 元素与行表对不上，一次性丢缓存重建（和分界重选同一做法）。
+    setState(() => _historySliver = null);
+    _built.remove(key);
+    position.jumpTo(probe);
+    // 布局跑完目标行就有了精确位置：校正到对齐视口顶。估算偏差大时目标
+    // 可能还没进布局窗口，再等一帧重试（最多三帧），定位不到就停在当前处。
+    void correct(int attemptsLeft) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients) return;
+        final vp = _centerKey.currentContext?.findRenderObject()?.parent;
+        if (vp is! RenderViewport || !vp.hasSize) return;
+        final exact = _laidOutRowRect(key, vp);
+        if (exact != null) {
+          _alignTop(exact.top);
+          return;
+        }
+        if (attemptsLeft > 1) correct(attemptsLeft - 1);
+      });
+    }
+    correct(3);
+    return true;
+  }
+
+  /// 平移当前滚动位置，让视口坐标 [top] 对齐到阅读列顶（topInset + AppSpace.sm）。
+  void _alignTop(double top) {
+    final position = _scroll.position;
+    position.jumpTo((position.pixels + top - widget.topInset - AppSpace.sm).clamp(position.minScrollExtent, position.maxScrollExtent).toDouble());
+  }
+
+  ({double top, double height})? _laidOutRowRect(String key, RenderViewport viewport) {
+    for (final row in _laidOutRows()) {
+      if (row.key == key) {
+        final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
+        return (top: top, height: row.height);
       }
     }
-    // 目标行还收在折叠里、没有自己的 RenderBox：跳到折叠行本身。
-    // 折叠行展开时 _holdHeader 会把长出的高度从滚动位置扣掉，摘要行不动、
-    // 内容向下展开，落点可见。
-    if (target == null) {
-      for (final row in _laidOutForwardRows(_rows, _split)) {
-        final i = _index[row.key];
-        if (i == null) continue;
-        final chatRow = _rows[i];
-        if (chatRow is TurnProcessRow && rowSeqs(chatRow.rows).contains(seq)) {
-          target = row.body;
-          break;
+    return null;
+  }
+
+  /// 已布局行的统一枚举：历史段与正文段两个 sliver 都走一遍，附带行号
+  /// （行表里的下标）、sliver 内 offset 与内容高度。默认对当前 [_rows] /
+  /// [_split]；prepend 锚点要在换行表前后对位，显式传入旧表旧分界。
+  Iterable<({int index, String key, RenderBox body, double offset, double height})> _laidOutRows([List<ChatRow>? rows, int? split]) sync* {
+    final table = rows ?? _rows;
+    final at2split = split ?? _split;
+    void walk(GlobalKey sliverKey, int Function(int) rowAt) {
+      final sliver = sliverKey.currentContext?.findRenderObject();
+      if (sliver is! RenderSliverMultiBoxAdaptor) return;
+      for (RenderBox? child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
+        final data = child.parentData! as SliverMultiBoxAdaptorParentData;
+        final sliverIndex = data.index;
+        if (sliverIndex == null || data.layoutOffset == null) continue;
+        final at = rowAt(sliverIndex);
+        if (at < 0 || at >= table.length) continue;
+        RenderBox? box = child;
+        while (box != null && box is! RenderPadding) {
+          box = switch (box) {
+            RenderProxyBox(:final child) || RenderShiftedBox(:final child) => child,
+            _ => null,
+          };
+        }
+        if (box case RenderPadding(child: final body?) when body.hasSize) {
+          yield (
+            index: at,
+            key: table[at].key,
+            body: body,
+            offset: data.layoutOffset!,
+            height: body.size.height,
+          );
         }
       }
     }
-    if (target == null) return;
-    final viewport = _centerKey.currentContext?.findRenderObject()?.parent;
-    if (viewport is! RenderViewport || !viewport.hasSize) return;
-    final revealed = MatrixUtils.transformRect(target.getTransformTo(viewport), target.paintBounds);
-    final shift = revealed.top - widget.topInset - AppSpace.sm;
-    final position = _scroll.position;
-    position.jumpTo((position.pixels + shift).clamp(position.minScrollExtent, position.maxScrollExtent).toDouble());
+
+    walk(_beforeKey, (i) => at2split - 1 - i);
+    walk(_centerKey, (i) => at2split + i);
   }
 
   /// 从行 key 反推落定消息的 seq。工具行 / 折叠组 / 草稿没有稳定 seq，返回 null。
@@ -702,33 +803,13 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   /// 视口内落定消息的 seq，覆盖历史段（before）与正文段（center）两个 sliver。
   List<int> _visibleSeqsInViewport(RenderViewport viewport, int split) {
     final result = <int>[];
-    void walk(GlobalKey sliverKey, int Function(int) rowAt) {
-      final sliver = sliverKey.currentContext?.findRenderObject();
-      if (sliver is! RenderSliverMultiBoxAdaptor) return;
-      for (RenderBox? child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
-        final data = child.parentData! as SliverMultiBoxAdaptorParentData;
-        final index = data.index;
-        if (index == null) continue;
-        final at = rowAt(index);
-        if (at < 0 || at >= _rows.length) continue;
-        RenderBox? box = child;
-        while (box != null && box is! RenderPadding) {
-          box = switch (box) {
-            RenderProxyBox(:final child) || RenderShiftedBox(:final child) => child,
-            _ => null,
-          };
-        }
-        if (box case RenderPadding(child: final body?) when body.hasSize) {
-          final top = body.localToGlobal(Offset.zero, ancestor: viewport).dy;
-          final bottom = top + body.size.height;
-          if (bottom <= widget.topInset || top >= (_lastViewport ?? 0) - widget.bottomInset) continue;
-          final seq = _rowSeq(_rows[at].key);
-          if (seq != null) result.add(seq);
-        }
-      }
+    for (final row in _laidOutRows()) {
+      final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      final bottom = top + row.height;
+      if (bottom <= widget.topInset || top >= (_lastViewport ?? 0) - widget.bottomInset) continue;
+      final seq = _rowSeq(row.key);
+      if (seq != null) result.add(seq);
     }
-    walk(_beforeKey, (i) => split - 1 - i);
-    walk(_centerKey, (i) => split + i);
     return result;
   }
 
@@ -1182,38 +1263,20 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     return i == null ? 0 : i + 1;
   }
 
-  Iterable<({String key, RenderBox body, double offset})> _laidOutForwardRows(List<ChatRow> rows, int split) sync* {
-    final sliver = _centerKey.currentContext?.findRenderObject();
-    if (sliver is! RenderSliverMultiBoxAdaptor) return;
-    for (RenderBox? child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
-      final data = child.parentData! as SliverMultiBoxAdaptorParentData;
-      final index = data.index;
-      if (index == null || data.layoutOffset == null) continue;
-      final at = split + index;
-      if (at < 0 || at >= rows.length) continue;
-      // _buildRow's outer Padding owns the inter-message gap. Anchor its
-      // child so a newly inserted leading gap cannot move the read text.
-      RenderBox? box = child;
-      while (box != null && box is! RenderPadding) {
-        box = switch (box) {
-          RenderProxyBox(:final child) || RenderShiftedBox(:final child) => child,
-          _ => null,
-        };
-      }
-      if (box case RenderPadding(child: final body?) when body.hasSize) {
-        // A sliver coordinate excludes scroll motion and viewport resizing.
-        // It remains valid when a prepend arrives during a drag or fling.
-        yield (
-          key: rows[at].key,
-          body: body,
-          offset: data.layoutOffset! + body.localToGlobal(Offset.zero, ancestor: child).dy,
-        );
+  void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit) {
+    // 统一枚举器按旧表行号取 key：行表是纯追加式（在表头补历史、表尾长
+    // 新行），旧表仍是当前表的前缀时，行号才和屏幕上的行一一对应。
+    var samePrefix = previousRows.length <= _rows.length;
+    if (samePrefix) {
+      for (var i = 0; i < previousRows.length; i++) {
+        if (previousRows[i].key != _rows[i].key) {
+          samePrefix = false;
+          break;
+        }
       }
     }
-  }
-
-  void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit) {
-    for (final row in _laidOutForwardRows(previousRows, previousSplit)) {
+    if (!samePrefix) return;
+    for (final row in _laidOutRows(previousRows, previousSplit)) {
       if (!_index.containsKey(row.key)) continue;
       final viewport = RenderAbstractViewport.of(row.body);
       final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
@@ -1227,7 +1290,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     final anchor = _prependAnchor;
     _prependAnchor = null;
     if (anchor == null) return 0;
-    for (final row in _laidOutForwardRows(_rows, _split)) {
+    for (final row in _laidOutRows()) {
       if (row.key == anchor.key) return row.offset - anchor.offset;
     }
     return 0;
