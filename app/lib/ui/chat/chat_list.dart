@@ -41,6 +41,7 @@ import '../theme/theme.dart';
 import '../update/update_sheet.dart' show checkForUpdates;
 import 'chat_rows.dart';
 import 'unread_anchor.dart';
+import 'viewport_expand_intent.dart';
 import 'viewport_pinned_scope.dart';
 import 'chat_rows_cache.dart';
 import 'media/media_paths.dart';
@@ -229,6 +230,13 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     _pinnedValue = value;
     _pinnedNotifier.value = value;
   }
+
+  /// 思考块点开那一刻交来的意图:点开前是否贴底、是否还在流式。流式且
+  /// 点开前贴底的展开想跟着新内容走,展开增高不该把它踢出跟随;离底或
+  /// 非流式的展开维持锚定。没有事件时(非点开场景、golden、酒馆)按原
+  /// 几何判定走。
+  ExpandIntentEvent? _expandIntent;
+  final ValueNotifier<ExpandIntentEvent?> _expandIntentNotifier = ValueNotifier<ExpandIntentEvent?>(null);
 
   /// 手指刚点过列表里的东西(展开一组工具、一段思考):这之后行自己长高
   /// 不算"新内容",不去追底,点开的标题留在原处。新数据到来或开始拖动时
@@ -488,6 +496,13 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   void initState() {
     super.initState();
     widget.toTop?.onTap = _goToTop;
+    _expandIntentNotifier.addListener(_onExpandIntent);
+  }
+
+  /// 思考块点开那一刻交来的意图:先存着,等本行真的长高、几何判定要跑的
+  /// 时候再消费(见 [_applyMetrics])。
+  void _onExpandIntent() {
+    _expandIntent = _expandIntentNotifier.value;
   }
 
   @override
@@ -498,12 +513,14 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       for (final item in _builtState?.items ?? const <ChatItem>[])
         if (item is ToolChatItem) item.callId,
     });
+    _expandIntentNotifier.removeListener(_onExpandIntent);
     _glide.dispose();
     _scroll.dispose();
     _showJump.dispose();
     _belowUnread.dispose();
     _unread.dispose();
     _pinnedNotifier.dispose();
+    _expandIntentNotifier.dispose();
     super.dispose();
   }
 
@@ -826,9 +843,20 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       }
     }
     // 点开的内容往下长出了视口:不再算贴底,之后的新内容不把它顶走。
+    //
+    // 例外是刚点开思考块那一刻交来的意图:流式且点开前贴底的展开想跟着
+    // 新内容走,这里的几何(_held 拦着跟随、点开变高后不再贴底)恰恰是要
+    // 绕开的——解除 _held、保持贴底,让上面的跟随分支接管。离底或非流式
+    // 的展开没有新内容可跟,维持锚定。事件消费一次就清掉。
     if (_held && _pinned && !_atBottom()) {
-      _pinned = false;
-      if (!_showJump.value && !_atBottom(160)) _showJump.value = true;
+      final intent = _expandIntent;
+      _expandIntent = null;
+      if (intent != null && intent.streaming && intent.pinnedBefore) {
+        _held = false;
+      } else {
+        _pinned = false;
+        if (!_showJump.value && !_atBottom(160)) _showJump.value = true;
+      }
     }
   }
 
@@ -1357,7 +1385,10 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
         },
       ),
     );
-    return ChatViewportPinned(notifier: _pinnedNotifier, child: list);
+    return ChatExpandIntent(
+      notifier: _expandIntentNotifier,
+      child: ChatViewportPinned(notifier: _pinnedNotifier, child: list),
+    );
   }
 
   Widget _buildRow(int index, {({BuildContext context, int slot})? forward}) {

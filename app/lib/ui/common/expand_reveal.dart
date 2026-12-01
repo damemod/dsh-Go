@@ -9,6 +9,10 @@ import '../theme/motion.dart';
 /// 才从树上拿掉(不占布局、不跑里面的动画)。
 ///
 /// 时长走 [AppMotion.of]:系统关闭动画时直接到位。
+///
+/// 传 [onSizeDelta] 时,每帧布局后回调内容高度相对上一帧的增量(展开为
+/// 正、收起为负):列表里用它在「往上长」的段里补回滚动位置,视口顶那行
+/// 不被顶走。回调量的是真实渲染高度,关闭动画(单帧到位)与逐帧动画一致。
 class ExpandReveal extends StatefulWidget {
   const ExpandReveal({
     super.key,
@@ -16,6 +20,7 @@ class ExpandReveal extends StatefulWidget {
     required this.child,
     this.duration = AppMotion.collapse,
     this.curve = AppMotion.collapseCurve,
+    this.onSizeDelta,
   });
 
   final bool open;
@@ -24,6 +29,9 @@ class ExpandReveal extends StatefulWidget {
 
   /// 高度的缓动;要和别处同时动的东西(比如输入条上的胶囊)同步时换掉。
   final Curve curve;
+
+  /// 每帧布局后回调高度增量;不传则完全不参与补偿。
+  final ValueChanged<double>? onSizeDelta;
 
   @override
   State<ExpandReveal> createState() => _ExpandRevealState();
@@ -36,7 +44,7 @@ class _ExpandRevealState extends State<ExpandReveal> with SingleTickerProviderSt
           if (status == AnimationStatus.dismissed && mounted) setState(() {});
         });
 
-  // 收起也是先快后慢(不是展开倒放),和同时在动的东西同一节奏。
+  // 展开/收起的高度缓动(收起是展开缓动的倒放)。
   late final Animation<double> _size = CurvedAnimation(
     parent: _controller,
     curve: widget.curve,
@@ -48,6 +56,11 @@ class _ExpandRevealState extends State<ExpandReveal> with SingleTickerProviderSt
     parent: _controller,
     curve: const Interval(0.3, 1, curve: Curves.easeOut),
   );
+
+  /// 上一帧量到的内容高度。补偿按相邻两帧的真实高度差给出:展开为正、
+  /// 收起为负。不用「进度×预量高度」——那种算法在动画首帧量不到完整
+  /// 高度,关闭动画时整段补偿都不发,视口顶那行会被展开的内容顶走。
+  double _lastMeasuredHeight = 0;
 
   @override
   void didChangeDependencies() {
@@ -68,6 +81,18 @@ class _ExpandRevealState extends State<ExpandReveal> with SingleTickerProviderSt
     }
   }
 
+  /// 每帧布局后量一次内容真实高度,把本帧增量交给补偿回调。量的是渲染
+  /// 结果,所以关闭动画(单帧到位)、动画中、完成后三条路径走同一套逻辑。
+  void _measureAndCompensate() {
+    if (!mounted || widget.onSizeDelta == null) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final height = box.size.height;
+    final delta = height - _lastMeasuredHeight;
+    _lastMeasuredHeight = height;
+    if (delta.abs() > 0.01) widget.onSizeDelta!(delta);
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -76,6 +101,9 @@ class _ExpandRevealState extends State<ExpandReveal> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) {
+    if (widget.onSizeDelta != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureAndCompensate());
+    }
     if (!widget.open && _controller.isDismissed) {
       return const SizedBox.shrink();
     }

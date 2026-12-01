@@ -121,6 +121,11 @@ void main() {
 
     final pos = _blockPosition(tester);
     expect(pos.maxScrollExtent, greaterThan(pos.viewportDimension), reason: '内容超过一屏才有回顶场景');
+
+    // 流式且点开前贴底的展开现在直接跳到块内末尾(跟着新内容走),箭头会先
+    // 亮;用户滚回块顶,箭头就该隐去——这正是「回顶箭头」要服务的动作。
+    pos.jumpTo(0);
+    await pumpFrames(tester, 4);
     expect(_arrow, findsNothing, reason: '在块顶时箭头不出现');
 
     pos.jumpTo(pos.viewportDimension + 40);

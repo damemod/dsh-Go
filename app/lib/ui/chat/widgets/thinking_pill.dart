@@ -21,6 +21,7 @@ import '../../../state/thinking_fullscreen_state.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/overscroll_forwarder.dart';
 import '../../common/pressable.dart';
+import '../../common/scroll_hold.dart';
 import '../../common/smooth_size.dart';
 import '../../common/think_glyph.dart';
 import '../../engine_settings/engine_settings_page.dart' show openSettingsPage;
@@ -29,6 +30,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../render/markdown_body.dart';
 import '../thinking_fullscreen_page.dart';
+import '../viewport_expand_intent.dart';
 import '../viewport_pinned_scope.dart';
 import 'stream_pacer.dart';
 import 'stream_row.dart';
@@ -130,6 +132,23 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// scope 时为 null,轮末行为照旧。
   ValueNotifier<bool>? _pinnedNotifier;
 
+  /// 点开意图的写入口:展开那一刻把「点开前外层是否贴底 + 是否流式」交给
+  /// 列表,由它决定跟随还是锚定。没有这层 scope 时为 null,列表维持原行为。
+  ValueNotifier<ExpandIntentEvent?>? _intentNotifier;
+
+  /// 点开那一刻外层是否贴底的快照。展开增高期间,行变高会触发几何重算,
+  /// 把实时的贴底状态从 true 翻成 false;补偿判断要用的不是这个翻转后的
+  /// 值,而是点开瞬间用户真实的意图:点开前贴底(流式跟新内容、或非流式
+  /// 保持贴底)不做高度补偿,否则会把视口从底部拽走;点开前离底才补,让
+  /// 视口顶那行不动。
+  bool _outerPinnedBefore = true;
+
+  /// 点开时锁定的「本次展开是否跟随列表追底」判据。展开期间 widget.streaming
+  /// 可能因一轮结束从 true 翻成 false,而列表侧 _applyMetrics 消费的是点开
+  /// 那一刻的 intent(streaming && pinnedBefore),补偿的跳过条件必须用同一份
+  /// 快照,否则一轮结束的收起会把判据突变、把视口拽走。
+  bool _followOnExpand = false;
+
   /// 展开全文的块内滚动位置。全屏查看进出时在这里存取 offset,块重建也不丢;
   /// 展开态贴底跟随与回顶箭头也共用它。
   final _scrollController = ScrollController(keepScrollOffset: false);
@@ -191,6 +210,11 @@ class _ThinkingPillState extends State<ThinkingPill> {
 
   /// 第一帧窗口先关着,下一帧打开,[ExpandReveal] 才有得展开。
   late bool _windowHeld = widget.growIn;
+
+  /// 点开时块内是否贴着底:切到限高内滚容器**之前**取(容器的 controller
+  /// 重新挂载、位置归零,切完再取就是顶部了)。流式时展开后按它决定要不要
+  /// 跳到块内末尾接着跟。
+  bool _blockPinnedBefore = false;
 
   @override
   void initState() {
@@ -327,10 +351,16 @@ class _ThinkingPillState extends State<ThinkingPill> {
     final scope =
         context.getElementForInheritedWidgetOfExactType<ChatViewportPinned>()?.widget as ChatViewportPinned?;
     final notifier = scope?.notifier;
-    if (identical(notifier, _pinnedNotifier)) return;
-    _pinnedNotifier?.removeListener(_onPinnedChanged);
-    _pinnedNotifier = notifier;
-    _pinnedNotifier?.addListener(_onPinnedChanged);
+    if (!identical(notifier, _pinnedNotifier)) {
+      _pinnedNotifier?.removeListener(_onPinnedChanged);
+      _pinnedNotifier = notifier;
+      _pinnedNotifier?.addListener(_onPinnedChanged);
+    }
+    // 点开意图的写入口,同上只取源、不建重建依赖:只在点开那一刻写一次。
+    // InheritedNotifier 的 notifier 在泛型子类上声明,须取到具体类型再读。
+    final intentScope =
+        context.getElementForInheritedWidgetOfExactType<ChatExpandIntent>()?.widget;
+    _intentNotifier = intentScope is ChatExpandIntent ? intentScope.notifier : null;
   }
 
   /// 回到底部(false→true)复查点:把推迟的收起归一。仍在展开说明用户在读,
@@ -352,9 +382,32 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// 用户点头部或正文手动切换展开态。手动收起也算完成了推迟的收起。
   void _toggleExpanded() {
     final next = !_expanded;
+    if (next) {
+      // 点开那一刻取两份快照,都在任何高度变化之前:
+      // - 外层贴底状态:手势只动了点按,还没碰滚动,此刻读到的就是用户的
+      //   真实意图(贴底想跟新内容 / 离底正在读历史)。无广播源(golden、
+      //   酒馆)按贴底算,列表维持原行为。
+      // - 块内贴底状态:此刻限高容器还没切进去,controller 还带着旧位置;
+      //   切完 keepScrollOffset:false 会把位置归零,再取就是顶部了。
+      _outerPinnedBefore = _pinnedNotifier?.value ?? true;
+      // 锁定本次展开的追底判据:和写进 intent 的 streaming 一致,整个展开—
+      // 收起周期不再随 widget.streaming 变化而突变。
+      _followOnExpand = widget.streaming && _outerPinnedBefore;
+      _intentNotifier?.value = ExpandIntentEvent(_outerPinnedBefore, widget.streaming);
+      final position = _scrollController.hasClients ? _scrollController.position : null;
+      _blockPinnedBefore = position == null || position.maxScrollExtent - position.pixels <= _followSlop;
+    }
     setState(() => _expanded = next);
     _rememberExpanded(next);
     if (!next) _deferredClose = false;
+    if (next && widget.streaming && _blockPinnedBefore) {
+      // 流式且块内原来贴着底:限高容器挂载、首帧布局后跳到末尾接着跟。
+      // 不是流式就没有新内容可跟,从顶部看;块内上滚过则保持用户的位置。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      });
+    }
   }
 
   /// 点正文收起:同手动收起,顺带归一推迟标记。
@@ -559,8 +612,23 @@ class _ThinkingPillState extends State<ThinkingPill> {
       mainAxisSize: MainAxisSize.min,
       children: [
         _header,
-        // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。
-        ExpandReveal(open: open && !_windowHeld, child: _body ?? const SizedBox.shrink()),
+        // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。展开/收起
+        // 的每一帧把高度增量报给外层,视口顶那行不被顶走/挤走(reverse 段)。
+        // 唯一的例外是「流式且点开前贴底」:那条展开想跟着新内容走,列表会
+        // 追到新底,把增量从滚动位置里扣掉反而把视口拽离底。非流式贴底点开
+        // 没有新内容可跟,展开把 reverse 段撑高(抬升坐标系随之撤销),必须
+        // 补偿,否则用户正在看的行被顶走。跳过条件用点开时锁定的
+        // _followOnExpand,和列表 _applyMetrics 消费的同一次 intent 判据
+        // (streaming && pinnedBefore)严格一致;用实时 widget.streaming 会在
+        // 展开期间一轮结束时从 true 翻成 false,判据突变把视口拽离底。
+        ExpandReveal(
+          open: open && !_windowHeld,
+          onSizeDelta: (delta) {
+            if (_followOnExpand) return;
+            holdReversedSliver(context, delta);
+          },
+          child: _body ?? const SizedBox.shrink(),
+        ),
       ],
     );
   }

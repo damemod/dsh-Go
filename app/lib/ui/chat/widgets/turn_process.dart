@@ -2,12 +2,12 @@
 // for the native chat list.
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../../state/chat_expand.dart';
+import '../../common/scroll_hold.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../chat_rows.dart';
@@ -154,6 +154,7 @@ class _TurnProcessState extends ConsumerState<TurnProcess> with SingleTickerProv
 
   /// 动画的每一帧(布局之前):在往上长的那段里,把长出来的高度从滚动
   /// 位置里扣掉。内容高度要等第一次布局后才知道,那之前先记着,帧后再补。
+  /// 补偿的几何抽在 [holdReversedSliver]:本行只在 reverse 段生效。
   void _holdHeader() {
     if (!mounted || _settling) return;
     final box = _body.currentContext?.findRenderObject() as RenderBox?;
@@ -167,13 +168,7 @@ class _TurnProcessState extends ConsumerState<TurnProcess> with SingleTickerProv
     final delta = shown - _held;
     if (delta.abs() < 0.01) return;
     _held = shown;
-    final sliver = context.findAncestorRenderObjectOfType<RenderSliver>();
-    if (sliver == null || sliver.constraints.growthDirection != GrowthDirection.reverse) {
-      return;
-    }
-    final position = Scrollable.maybeOf(context)?.position;
-    if (position == null || !position.hasPixels) return;
-    position.jumpTo(position.pixels - delta);
+    holdReversedSliver(context, delta);
   }
 
   @override
