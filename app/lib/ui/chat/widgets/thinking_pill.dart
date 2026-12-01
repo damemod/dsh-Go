@@ -21,6 +21,7 @@ import '../../../state/thinking_fullscreen_state.dart';
 import '../../common/expand_reveal.dart';
 import '../../common/overscroll_forwarder.dart';
 import '../../common/pressable.dart';
+import '../../common/scroll_hold.dart';
 import '../../common/smooth_size.dart';
 import '../../common/think_glyph.dart';
 import '../../engine_settings/engine_settings_page.dart' show openSettingsPage;
@@ -29,6 +30,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../render/markdown_body.dart';
 import '../thinking_fullscreen_page.dart';
+import '../viewport_expand_intent.dart';
 import '../viewport_pinned_scope.dart';
 import 'stream_pacer.dart';
 import 'stream_row.dart';
@@ -130,6 +132,10 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// scope 时为 null,轮末行为照旧。
   ValueNotifier<bool>? _pinnedNotifier;
 
+  /// 点开意图的写入口:展开那一刻把「点开前外层是否贴底 + 是否流式」交给
+  /// 列表,由它决定跟随还是锚定。没有这层 scope 时为 null,列表维持原行为。
+  ValueNotifier<ExpandIntentEvent?>? _intentNotifier;
+
   /// 展开全文的块内滚动位置。全屏查看进出时在这里存取 offset,块重建也不丢;
   /// 展开态贴底跟随与回顶箭头也共用它。
   final _scrollController = ScrollController(keepScrollOffset: false);
@@ -191,6 +197,11 @@ class _ThinkingPillState extends State<ThinkingPill> {
 
   /// 第一帧窗口先关着,下一帧打开,[ExpandReveal] 才有得展开。
   late bool _windowHeld = widget.growIn;
+
+  /// 点开时块内是否贴着底:切到限高内滚容器**之前**取(容器的 controller
+  /// 重新挂载、位置归零,切完再取就是顶部了)。流式时展开后按它决定要不要
+  /// 跳到块内末尾接着跟。
+  bool _blockPinnedBefore = false;
 
   @override
   void initState() {
@@ -327,10 +338,14 @@ class _ThinkingPillState extends State<ThinkingPill> {
     final scope =
         context.getElementForInheritedWidgetOfExactType<ChatViewportPinned>()?.widget as ChatViewportPinned?;
     final notifier = scope?.notifier;
-    if (identical(notifier, _pinnedNotifier)) return;
-    _pinnedNotifier?.removeListener(_onPinnedChanged);
-    _pinnedNotifier = notifier;
-    _pinnedNotifier?.addListener(_onPinnedChanged);
+    if (!identical(notifier, _pinnedNotifier)) {
+      _pinnedNotifier?.removeListener(_onPinnedChanged);
+      _pinnedNotifier = notifier;
+      _pinnedNotifier?.addListener(_onPinnedChanged);
+    }
+    // 点开意图的写入口,同上只取源、不建重建依赖:只在点开那一刻写一次。
+    _intentNotifier =
+        context.getElementForInheritedWidgetOfExactType<ChatExpandIntent>()?.notifier;
   }
 
   /// 回到底部(false→true)复查点:把推迟的收起归一。仍在展开说明用户在读,
@@ -352,9 +367,28 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// 用户点头部或正文手动切换展开态。手动收起也算完成了推迟的收起。
   void _toggleExpanded() {
     final next = !_expanded;
+    if (next) {
+      // 点开那一刻取两份快照,都在任何高度变化之前:
+      // - 外层贴底状态:手势只动了点按,还没碰滚动,此刻读到的就是用户的
+      //   真实意图(贴底想跟新内容 / 离底正在读历史)。无广播源(golden、
+      //   酒馆)按贴底算,列表维持原行为。
+      // - 块内贴底状态:此刻限高容器还没切进去,controller 还带着旧位置;
+      //   切完 keepScrollOffset:false 会把位置归零,再取就是顶部了。
+      _intentNotifier?.value = ExpandIntentEvent(_pinnedNotifier?.value ?? true, widget.streaming);
+      final position = _scrollController.hasClients ? _scrollController.position : null;
+      _blockPinnedBefore = position == null || position.maxScrollExtent - position.pixels <= _followSlop;
+    }
     setState(() => _expanded = next);
     _rememberExpanded(next);
     if (!next) _deferredClose = false;
+    if (next && widget.streaming && _blockPinnedBefore) {
+      // 流式且块内原来贴着底:限高容器挂载、首帧布局后跳到末尾接着跟。
+      // 不是流式就没有新内容可跟,从顶部看;块内上滚过则保持用户的位置。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollController.hasClients) return;
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      });
+    }
   }
 
   /// 点正文收起:同手动收起,顺带归一推迟标记。
@@ -559,8 +593,13 @@ class _ThinkingPillState extends State<ThinkingPill> {
       mainAxisSize: MainAxisSize.min,
       children: [
         _header,
-        // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。
-        ExpandReveal(open: open && !_windowHeld, child: _body ?? const SizedBox.shrink()),
+        // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。展开/收起
+        // 的每一帧把高度增量报给外层,离底阅读时视口顶那行不被顶走/挤走。
+        ExpandReveal(
+          open: open && !_windowHeld,
+          onSizeDelta: (delta) => holdReversedSliver(context, delta),
+          child: _body ?? const SizedBox.shrink(),
+        ),
       ],
     );
   }
