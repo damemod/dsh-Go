@@ -10096,6 +10096,42 @@ class L10nZh extends L10n {
   String get featuresPermissionResetDefault => '恢复默认';
 
   @override
+  String get feelSection => '声音与触感';
+
+  @override
+  String get feelHaptics => '触感反馈';
+
+  @override
+  String get feelHapticsHint => '点按和切换时轻震；完成、等你确认、提问、出错各有自己的节奏';
+
+  @override
+  String get feelStreamHaptics => '回复输出时轻震';
+
+  @override
+  String get feelStreamHapticsHint => '回复出来时跟着轻震：文字很轻，新段落稍重，代码更脆，工具开始和返回各一下';
+
+  @override
+  String get feelSounds => '界面音效';
+
+  @override
+  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；手机静音时不响';
+
+  @override
+  String get feelLaunchSound => '启动音';
+
+  @override
+  String get feelLaunchSoundHint => '打开 App 时，启动画面配一段短音';
+
+  @override
+  String get searchKwFeelHaptics => '震动,振动,触感,触觉,马达,线性马达,haptic';
+
+  @override
+  String get searchKwFeelSounds => '声音,音效,提示音,完成提示,静音,sound';
+
+  @override
+  String get searchKwFeelLaunchSound => '启动音,开机音,启动音效,启动动画,开屏,launch sound';
+
+  @override
   String get fileImageName => '图片';
 
   @override
