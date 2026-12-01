@@ -14,6 +14,7 @@ import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart';
 import 'package:dsh_client/dsh_client.dart' show ChatItem;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -139,6 +140,14 @@ void main() {
     debugPrint('DBG196 PARKED px=${outer.pixels.toStringAsFixed(1)} max=${outer.maxScrollExtent.toStringAsFixed(1)} '
         'min=${outer.minScrollExtent.toStringAsFixed(1)}');
 
+    // 视觉锚点:裸 offset 从 196→0 可能只是抬升坐标系撤销,要用屏幕坐标确认
+    // 用户正在看的行有没有真的被顶走。
+    double pillY() => tester.renderObject<RenderBox>(find.byType(ThinkingPill).first)
+        .localToGlobal(Offset.zero).dy;
+    double user0Y() => tester.renderObject<RenderBox>(find.text('早前的消息 0'))
+        .localToGlobal(Offset.zero).dy;
+    debugPrint('DBGVIS BEFORE pillY=${pillY().toStringAsFixed(1)} user0Y=${user0Y().toStringAsFixed(1)}');
+
     // 展开:逐帧看外层几何,定位 max 从 196 塌到 0 在哪一帧发生。
     final pill = find.byType(ThinkingPill).first;
     final active = find.descendant(of: pill, matching: find.text('思考中'));
@@ -149,7 +158,8 @@ void main() {
       final o = _outer(tester);
       final sc = find.byType(Scrollable).evaluate().length;
       debugPrint('DBG196 FRAME f=$f sc=$sc px=${o.pixels.toStringAsFixed(1)} '
-          'max=${o.maxScrollExtent.toStringAsFixed(1)} min=${o.minScrollExtent.toStringAsFixed(1)}');
+          'max=${o.maxScrollExtent.toStringAsFixed(1)} min=${o.minScrollExtent.toStringAsFixed(1)} '
+          'pillY=${pillY().toStringAsFixed(1)} user0Y=${user0Y().toStringAsFixed(1)}');
     }
 
     final count = find.byType(Scrollable).evaluate().length;
