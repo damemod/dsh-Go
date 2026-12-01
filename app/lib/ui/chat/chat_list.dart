@@ -692,9 +692,9 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     if (viewport is! RenderViewport || !viewport.hasSize) return false;
     final position = _scroll.position;
     final key = _rows[index].key;
-    final laidOut = _laidOutRowRect(key, viewport);
-    if (laidOut != null) {
-      _alignTop(laidOut.top);
+    final laidOutTop = _laidOutRowTop(key, viewport);
+    if (laidOutTop != null) {
+      _alignTop(laidOutTop);
       return true;
     }
     int? minIndex;
@@ -722,9 +722,9 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
         if (!mounted || !_scroll.hasClients) return;
         final vp = _centerKey.currentContext?.findRenderObject()?.parent;
         if (vp is! RenderViewport || !vp.hasSize) return;
-        final exact = _laidOutRowRect(key, vp);
-        if (exact != null) {
-          _alignTop(exact.top);
+        final exactTop = _laidOutRowTop(key, vp);
+        if (exactTop != null) {
+          _alignTop(exactTop);
           return;
         }
         if (attemptsLeft > 1) correct(attemptsLeft - 1);
@@ -740,23 +740,22 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     position.jumpTo((position.pixels + top - widget.topInset - AppSpace.sm).clamp(position.minScrollExtent, position.maxScrollExtent).toDouble());
   }
 
-  ({double top, double height})? _laidOutRowRect(String key, RenderViewport viewport) {
+  double? _laidOutRowTop(String key, RenderViewport viewport) {
     for (final row in _laidOutRows()) {
       if (row.key == key) {
-        final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
-        return (top: top, height: row.height);
+        return row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
       }
     }
     return null;
   }
 
   /// 已布局行的统一枚举：历史段与正文段两个 sliver 都走一遍，附带行号
-  /// （行表里的下标）、sliver 内 offset 与内容高度。默认对当前 [_rows] /
-  /// [_split]；prepend 锚点要在换行表前后对位，显式传入旧表旧分界。
-  Iterable<({int index, String key, RenderBox body, double offset, double height})> _laidOutRows([List<ChatRow>? rows, int? split]) sync* {
+  /// （行表里的下标）与 sliver 内 offset。默认对当前 [_rows] / [_split]；
+  /// prepend 锚点要在换行表前后对位，显式传入旧表旧分界。
+  Iterable<({int index, String key, RenderBox body, double offset})> _laidOutRows([List<ChatRow>? rows, int? split]) sync* {
     final table = rows ?? _rows;
     final at2split = split ?? _split;
-    final found = <({int index, String key, RenderBox body, double offset, double height})>[];
+    final found = <({int index, String key, RenderBox body, double offset})>[];
     void walk(GlobalKey sliverKey, int Function(int) rowAt) {
       final sliver = sliverKey.currentContext?.findRenderObject();
       if (sliver is! RenderSliverMultiBoxAdaptor) return;
@@ -774,12 +773,16 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
           };
         }
         if (box case RenderPadding(child: final body?) when body.hasSize) {
+          // 锚在内容顶（layoutOffset + body 相对外层 Padding 的 dy）：prepend
+          // 插入的 leading gap 只动行顶不动文字，与基线锚点语义一致。不读
+          // body.size：本枚举器在 applyContentDimensions 布局期也会被
+          // _prependCorrection 走到，彼时访问别的 RenderBox 的 size 会撞
+          // sizeAccessAllowed 断言；需要高度的地方按 body.size 按需读。
           found.add((
             index: at,
             key: table[at].key,
             body: body,
-            offset: data.layoutOffset!,
-            height: body.size.height,
+            offset: data.layoutOffset! + body.localToGlobal(Offset.zero, ancestor: child).dy,
           ));
         }
       }
@@ -807,7 +810,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     final result = <int>[];
     for (final row in _laidOutRows()) {
       final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
-      final bottom = top + row.height;
+      final bottom = top + row.body.size.height;
       if (bottom <= widget.topInset || top >= (_lastViewport ?? 0) - widget.bottomInset) continue;
       final seq = _rowSeq(row.key);
       if (seq != null) result.add(seq);
