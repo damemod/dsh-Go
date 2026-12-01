@@ -752,7 +752,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   /// 已布局行的统一枚举：历史段与正文段两个 sliver 都走一遍，附带行号
   /// （行表里的下标）与 sliver 内 offset。默认对当前 [_rows] / [_split]；
   /// prepend 锚点要在换行表前后对位，显式传入旧表旧分界。
-  Iterable<({int index, String key, RenderBox body, double offset})> _laidOutRows([List<ChatRow>? rows, int? split]) sync* {
+  Iterable<({int index, String key, RenderBox body, double offset})> _laidOutRows([List<ChatRow>? rows, int? split, bool centerOnly = false]) sync* {
     final table = rows ?? _rows;
     final at2split = split ?? _split;
     final found = <({int index, String key, RenderBox body, double offset})>[];
@@ -788,7 +788,9 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
       }
     }
 
-    walk(_beforeKey, (i) => at2split - 1 - i);
+    // prepend 锚点只认正文段：layoutOffset 是各 sliver 内的偏移，跨段不对位；
+    // 分界前移把锚行吞进历史段时不校正（保持现状），与正文段锚定语义一致。
+    if (!centerOnly) walk(_beforeKey, (i) => at2split - 1 - i);
     walk(_centerKey, (i) => at2split + i);
     yield* found;
   }
@@ -1271,7 +1273,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit) {
     // 调用点在换行表的同一帧、重新布局之前：两个 sliver 的 children 仍按
     // 旧表旧分界建着，枚举器按旧表行号取 key 与屏幕一一对应。
-    for (final row in _laidOutRows(previousRows, previousSplit)) {
+    for (final row in _laidOutRows(previousRows, previousSplit, true)) {
       if (!_index.containsKey(row.key)) continue;
       final viewport = RenderAbstractViewport.of(row.body);
       final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
@@ -1285,7 +1287,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     final anchor = _prependAnchor;
     _prependAnchor = null;
     if (anchor == null) return 0;
-    for (final row in _laidOutRows()) {
+    for (final row in _laidOutRows(_rows, _split, true)) {
       if (row.key == anchor.key) return row.offset - anchor.offset;
     }
     return 0;
