@@ -130,11 +130,27 @@ void main() {
 
     // 贴着底点开:没有流式就没有内容可跟,外层不该往下追。
     final outer = _outer(tester);
+    debugPrint('DBG196 BEFORE jump type=${find.byType(Scrollable).evaluate().length} '
+        'px=${outer.pixels.toStringAsFixed(1)} max=${outer.maxScrollExtent.toStringAsFixed(1)} '
+        'min=${outer.minScrollExtent.toStringAsFixed(1)}');
     outer.jumpTo(outer.maxScrollExtent);
     await pumpFrames(tester, 4);
     final parked = outer.pixels;
+    debugPrint('DBG196 PARKED px=${outer.pixels.toStringAsFixed(1)} max=${outer.maxScrollExtent.toStringAsFixed(1)} '
+        'min=${outer.minScrollExtent.toStringAsFixed(1)}');
 
-    await _expand(tester);
+    // 展开:逐帧看外层几何,定位 max 从 196 塌到 0 在哪一帧发生。
+    final pill = find.byType(ThinkingPill).first;
+    final active = find.descendant(of: pill, matching: find.text('思考中'));
+    final idle = find.descendant(of: pill, matching: find.text('思考'));
+    await tester.tap((active.evaluate().isNotEmpty ? active : idle).first);
+    for (var f = 0; f < 12; f++) {
+      await tester.pump();
+      final o = _outer(tester);
+      final sc = find.byType(Scrollable).evaluate().length;
+      debugPrint('DBG196 FRAME f=$f sc=$sc px=${o.pixels.toStringAsFixed(1)} '
+          'max=${o.maxScrollExtent.toStringAsFixed(1)} min=${o.minScrollExtent.toStringAsFixed(1)}');
+    }
 
     final count = find.byType(Scrollable).evaluate().length;
     debugPrint('DBG196 count=$count parked=${parked.toStringAsFixed(1)}');
