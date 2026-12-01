@@ -69,7 +69,7 @@ void main() {
   });
 
   testWidgets('流式 + 点开前贴底:外层追到新底,块内跳末尾继续跟', (tester) async {
-    await _mount(tester, _state([
+    final harness = await _mount(tester, _state([
           assistant(1, '', reasoning: _reasoning(40), rowKey: 'm1.0', streaming: true),
         ], running: true));
 
@@ -140,7 +140,7 @@ void main() {
   });
 
   testWidgets('流式但块内上滚过:外层跟随,块内保持用户位置', (tester) async {
-    await _mount(tester, _state([
+    final harness = await _mount(tester, _state([
           assistant(1, '', reasoning: _reasoning(40), rowKey: 'm1.0', streaming: true),
         ], running: true));
     await _expand(tester);

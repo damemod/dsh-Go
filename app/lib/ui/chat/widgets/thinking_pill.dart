@@ -344,8 +344,10 @@ class _ThinkingPillState extends State<ThinkingPill> {
       _pinnedNotifier?.addListener(_onPinnedChanged);
     }
     // 点开意图的写入口,同上只取源、不建重建依赖:只在点开那一刻写一次。
-    _intentNotifier =
-        context.getElementForInheritedWidgetOfExactType<ChatExpandIntent>()?.widget.notifier;
+    // InheritedNotifier 的 notifier 在泛型子类上声明,须取到具体类型再读。
+    final intentScope =
+        context.getElementForInheritedWidgetOfExactType<ChatExpandIntent>()?.widget;
+    _intentNotifier = intentScope is ChatExpandIntent ? intentScope.notifier : null;
   }
 
   /// 回到底部(false→true)复查点:把推迟的收起归一。仍在展开说明用户在读,
