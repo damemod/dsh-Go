@@ -136,6 +136,13 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// 列表,由它决定跟随还是锚定。没有这层 scope 时为 null,列表维持原行为。
   ValueNotifier<ExpandIntentEvent?>? _intentNotifier;
 
+  /// 点开那一刻外层是否贴底的快照。展开增高期间,行变高会触发几何重算,
+  /// 把实时的贴底状态从 true 翻成 false;补偿判断要用的不是这个翻转后的
+  /// 值,而是点开瞬间用户真实的意图:点开前贴底(流式跟新内容、或非流式
+  /// 保持贴底)不做高度补偿,否则会把视口从底部拽走;点开前离底才补,让
+  /// 视口顶那行不动。
+  bool _outerPinnedBefore = true;
+
   /// 展开全文的块内滚动位置。全屏查看进出时在这里存取 offset,块重建也不丢;
   /// 展开态贴底跟随与回顶箭头也共用它。
   final _scrollController = ScrollController(keepScrollOffset: false);
@@ -376,7 +383,8 @@ class _ThinkingPillState extends State<ThinkingPill> {
       //   酒馆)按贴底算,列表维持原行为。
       // - 块内贴底状态:此刻限高容器还没切进去,controller 还带着旧位置;
       //   切完 keepScrollOffset:false 会把位置归零,再取就是顶部了。
-      _intentNotifier?.value = ExpandIntentEvent(_pinnedNotifier?.value ?? true, widget.streaming);
+      _outerPinnedBefore = _pinnedNotifier?.value ?? true;
+      _intentNotifier?.value = ExpandIntentEvent(_outerPinnedBefore, widget.streaming);
       final position = _scrollController.hasClients ? _scrollController.position : null;
       _blockPinnedBefore = position == null || position.maxScrollExtent - position.pixels <= _followSlop;
     }
@@ -602,7 +610,7 @@ class _ThinkingPillState extends State<ThinkingPill> {
         ExpandReveal(
           open: open && !_windowHeld,
           onSizeDelta: (delta) {
-            if (_pinnedNotifier?.value ?? true) return;
+            if (_outerPinnedBefore) return;
             holdReversedSliver(context, delta);
           },
           child: _body ?? const SizedBox.shrink(),

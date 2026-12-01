@@ -128,12 +128,11 @@ void main() {
           assistant(20, '', reasoning: _reasoning(40), rowKey: 'm20.0'),
         ]));
 
-    // 离底一点再点开:没有流式就没有内容可跟,外层不该拽回底,也不该被补偿拽走。
+    // 贴着底点开:没有流式就没有内容可跟,外层不该往下追。
     final outer = _outer(tester);
-    outer.jumpTo(outer.maxScrollExtent - 200);
+    outer.jumpTo(outer.maxScrollExtent);
     await pumpFrames(tester, 4);
     final parked = outer.pixels;
-    expect(outer.maxScrollExtent - parked, greaterThan(24), reason: '前置:确实离底');
 
     await _expand(tester);
 
