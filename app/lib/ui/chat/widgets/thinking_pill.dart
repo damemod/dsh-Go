@@ -143,6 +143,12 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// 视口顶那行不动。
   bool _outerPinnedBefore = true;
 
+  /// 点开时锁定的「本次展开是否跟随列表追底」判据。展开期间 widget.streaming
+  /// 可能因一轮结束从 true 翻成 false,而列表侧 _applyMetrics 消费的是点开
+  /// 那一刻的 intent(streaming && pinnedBefore),补偿的跳过条件必须用同一份
+  /// 快照,否则一轮结束的收起会把判据突变、把视口拽走。
+  bool _followOnExpand = false;
+
   /// 展开全文的块内滚动位置。全屏查看进出时在这里存取 offset,块重建也不丢;
   /// 展开态贴底跟随与回顶箭头也共用它。
   final _scrollController = ScrollController(keepScrollOffset: false);
@@ -384,6 +390,9 @@ class _ThinkingPillState extends State<ThinkingPill> {
       // - 块内贴底状态:此刻限高容器还没切进去,controller 还带着旧位置;
       //   切完 keepScrollOffset:false 会把位置归零,再取就是顶部了。
       _outerPinnedBefore = _pinnedNotifier?.value ?? true;
+      // 锁定本次展开的追底判据:和写进 intent 的 streaming 一致,整个展开—
+      // 收起周期不再随 widget.streaming 变化而突变。
+      _followOnExpand = widget.streaming && _outerPinnedBefore;
       _intentNotifier?.value = ExpandIntentEvent(_outerPinnedBefore, widget.streaming);
       final position = _scrollController.hasClients ? _scrollController.position : null;
       _blockPinnedBefore = position == null || position.maxScrollExtent - position.pixels <= _followSlop;
@@ -604,13 +613,18 @@ class _ThinkingPillState extends State<ThinkingPill> {
       children: [
         _header,
         // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。展开/收起
-        // 的每一帧把高度增量报给外层,离底阅读时视口顶那行不被顶走/挤走。
-        // 外层贴底时不补:贴底的跟随由列表自己接管(新内容从下方长,视口
-        // 该跟着走到新底),此时把增量从滚动位置里扣掉反而把视口拽离底。
+        // 的每一帧把高度增量报给外层,视口顶那行不被顶走/挤走(reverse 段)。
+        // 唯一的例外是「流式且点开前贴底」:那条展开想跟着新内容走,列表会
+        // 追到新底,把增量从滚动位置里扣掉反而把视口拽离底。非流式贴底点开
+        // 没有新内容可跟,展开把 reverse 段撑高(抬升坐标系随之撤销),必须
+        // 补偿,否则用户正在看的行被顶走。跳过条件用点开时锁定的
+        // _followOnExpand,和列表 _applyMetrics 消费的同一次 intent 判据
+        // (streaming && pinnedBefore)严格一致;用实时 widget.streaming 会在
+        // 展开期间一轮结束时从 true 翻成 false,判据突变把视口拽离底。
         ExpandReveal(
           open: open && !_windowHeld,
           onSizeDelta: (delta) {
-            if (_outerPinnedBefore) return;
+            if (_followOnExpand) return;
             holdReversedSliver(context, delta);
           },
           child: _body ?? const SizedBox.shrink(),

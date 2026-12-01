@@ -130,46 +130,21 @@ void main() {
 
     // 贴着底点开:没有流式就没有内容可跟,外层不该往下追。
     final outer = _outer(tester);
-    debugPrint('DBG196 BEFORE jump type=${find.byType(Scrollable).evaluate().length} '
-        'px=${outer.pixels.toStringAsFixed(1)} max=${outer.maxScrollExtent.toStringAsFixed(1)} '
-        'min=${outer.minScrollExtent.toStringAsFixed(1)}');
     outer.jumpTo(outer.maxScrollExtent);
     await pumpFrames(tester, 4);
-    final parked = outer.pixels;
-    debugPrint('DBG196 PARKED px=${outer.pixels.toStringAsFixed(1)} max=${outer.maxScrollExtent.toStringAsFixed(1)} '
-        'min=${outer.minScrollExtent.toStringAsFixed(1)}');
 
-    // 视觉锚点:裸 offset 从 196→0 可能只是抬升坐标系撤销,要用屏幕坐标确认
-    // 用户正在看的行有没有真的被顶走。用思考块本身做锚:它是被点开的那行,
-    // 展开只会让它向下变高,顶部 Y 不该移动。不能用更早的行(会滚出视口变 offstage)。
+    // 视觉锚点:展开把 reverse 段撑高时,抬升坐标系会撤销,裸 offset 会变。
+    // 判据是用户正在看的行在屏幕上的位置——用被点开的思考块本身做锚(它在
+    // reverse 段,展开只让它向下变高,顶部 Y 不该移动)。不能用更早的行做锚,
+    // 它会随滚动滚出视口变成 offstage 取不到 RenderBox。
     double pillY() => tester.renderObject<RenderBox>(find.byType(ThinkingPill).first)
         .localToGlobal(Offset.zero).dy;
-    debugPrint('DBGVIS BEFORE pillY=${pillY().toStringAsFixed(1)}');
+    final beforeY = pillY();
 
-    // 展开:逐帧看外层几何,定位 max 从 196 塌到 0 在哪一帧发生。
-    final pill = find.byType(ThinkingPill).first;
-    final active = find.descendant(of: pill, matching: find.text('思考中'));
-    final idle = find.descendant(of: pill, matching: find.text('思考'));
-    await tester.tap((active.evaluate().isNotEmpty ? active : idle).first);
-    for (var f = 0; f < 12; f++) {
-      await tester.pump();
-      final o = _outer(tester);
-      final sc = find.byType(Scrollable).evaluate().length;
-      debugPrint('DBG196 FRAME f=$f sc=$sc px=${o.pixels.toStringAsFixed(1)} '
-          'max=${o.maxScrollExtent.toStringAsFixed(1)} min=${o.minScrollExtent.toStringAsFixed(1)} '
-          'pillY=${pillY().toStringAsFixed(1)}');
-    }
+    await _expand(tester);
 
-    final count = find.byType(Scrollable).evaluate().length;
-    debugPrint('DBG196 count=$count parked=${parked.toStringAsFixed(1)}');
-    for (var i = 0; i < count; i++) {
-      final st = tester.state<ScrollableState>(find.byType(Scrollable).at(i));
-      debugPrint(
-        'DBG196 i=$i px=${st.position.pixels.toStringAsFixed(1)} '
-        'max=${st.position.maxScrollExtent.toStringAsFixed(1)} min=${st.position.minScrollExtent.toStringAsFixed(1)}',
-      );
-    }
-    expect(_outer(tester).pixels, closeTo(parked, 2));
+    // 展开后思考块顶部不移动:用户正在看的行没被抬升撤销顶走。
+    expect(pillY(), closeTo(beforeY, 2));
     final block = _block(tester);
     expect(block.pixels, lessThan(24));
     expect(block.maxScrollExtent, greaterThan(0));

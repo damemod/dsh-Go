@@ -21,10 +21,6 @@ bool holdReversedSliver(BuildContext context, double delta) {
   }
   final position = Scrollable.maybeOf(context)?.position;
   if (position == null || !position.hasPixels) return false;
-  if (delta.abs() > 1) {
-    debugPrint('DBGHOLD delta=${delta.toStringAsFixed(1)} ctx=${context.widget.runtimeType} '
-        'grow=${sliver.constraints.growthDirection} before=${position.pixels.toStringAsFixed(1)}');
-  }
   position.jumpTo(position.pixels - delta);
   return true;
 }
