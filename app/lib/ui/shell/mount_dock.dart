@@ -80,9 +80,11 @@ class _MountDockState extends ConsumerState<MountDock> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _header(context, theme),
+            // 展开的分组用 flex 均分剩余高度，各自内部滚动；收起的分组只占组头。
+            // 这样面板下半截不会堆成死空白，也无需硬编码 body 高度。
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _group(
                     context,
@@ -90,9 +92,8 @@ class _MountDockState extends ConsumerState<MountDock> {
                     'overview',
                     _t(context, '概览', 'Overview'),
                     AppIcons.info,
-                    sessionId == null
-                        ? noChat
-                        : SizedBox(height: 300, child: ConversationPane.overview.build(sessionId)),
+                    expanded: _expanded('overview'),
+                    body: sessionId == null ? noChat : ConversationPane.overview.build(sessionId),
                   ),
                   _group(
                     context,
@@ -100,7 +101,8 @@ class _MountDockState extends ConsumerState<MountDock> {
                     'team',
                     _t(context, '团队', 'Team'),
                     AppIcons.team,
-                    sessionId == null ? noChat : _team(context, theme, sessionId),
+                    expanded: _expanded('team'),
+                    body: sessionId == null ? noChat : _team(context, theme, sessionId),
                   ),
                   _group(
                     context,
@@ -108,7 +110,8 @@ class _MountDockState extends ConsumerState<MountDock> {
                     'workspace',
                     _t(context, '工作区', 'Workspace'),
                     AppIcons.file,
-                    sessionId == null ? noChat : _workspace(context, theme, sessionId),
+                    expanded: _expanded('workspace'),
+                    body: sessionId == null ? noChat : _workspace(context, theme, sessionId),
                   ),
                 ],
               ),
@@ -127,13 +130,18 @@ class _MountDockState extends ConsumerState<MountDock> {
 
   Widget _header(BuildContext context, ThemeData theme) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
       child: Row(
         children: [
           Expanded(
             child: Semantics(
               header: true,
-              child: Text(_t(context, '挂载台', 'Dock'), style: theme.textTheme.titleLarge),
+              child: Text(
+                _t(context, '挂载台', 'Dock'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleLarge,
+              ),
             ),
           ),
           IconButton(
@@ -151,38 +159,55 @@ class _MountDockState extends ConsumerState<MountDock> {
     ThemeData theme,
     String group,
     String label,
-    IconData icon,
-    Widget body,
-  ) {
-    final expanded = _expanded(group);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            key: ValueKey('dock-group-$group'),
-            onTap: () => _toggle(group),
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-              child: Row(
-                children: [
-                  Icon(icon, size: 20, color: theme.colorScheme.onSurfaceVariant),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(label, style: theme.textTheme.titleMedium)),
-                  Icon(
-                    expanded ? Icons.expand_less : Icons.expand_more,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ],
+    IconData icon, {
+    required bool expanded,
+    required Widget body,
+  }) {
+    // 组头对齐 quick_panel._Row：icon 20 + gap 12 + minHeight 48。
+    final header = InkWell(
+      key: ValueKey('dock-group-$group'),
+      onTap: () => _toggle(group),
+      customBorder: Squircle.border(AppShape.md),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
+                ),
               ),
-            ),
+              Icon(
+                expanded ? Icons.expand_less : Icons.expand_more,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
           ),
-          if (expanded) Padding(padding: const EdgeInsets.only(top: 4), child: body),
-        ],
+        ),
       ),
     );
+    final inner = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        if (expanded)
+          Expanded(
+            // 详情起点对齐组头文字：icon(20) + gap(12) = 32。
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(32, 0, 10, 8),
+              child: body,
+            ),
+          ),
+      ],
+    );
+    return expanded ? Expanded(child: inner) : inner;
   }
 
   Widget _team(BuildContext context, ThemeData theme, String sessionId) {
@@ -200,8 +225,8 @@ class _MountDockState extends ConsumerState<MountDock> {
     if (members.isEmpty) {
       return _empty(_t(context, '团队暂无成员', 'No members yet'));
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    // 用 ListView：成员多时在分配到的高度内滚动，不会溢出父 Column。
+    return ListView(
       children: [for (final view in members) _memberRow(context, theme, leadId, view)],
     );
   }
@@ -239,7 +264,7 @@ class _MountDockState extends ConsumerState<MountDock> {
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right, size: 18),
+            Icon(Icons.chevron_right, size: 18, color: theme.colorScheme.onSurfaceVariant),
           ],
         ),
       ),
@@ -298,8 +323,9 @@ class _MountDockState extends ConsumerState<MountDock> {
             ],
           ),
         ),
-        const SizedBox(height: 6),
-        SizedBox(height: 300, child: panes[index].build(sessionId)),
+        const SizedBox(height: 8),
+        // 选中的 pane 占满工作区分配到的高度，内部自行滚动。
+        Expanded(child: panes[index].build(sessionId)),
       ],
     );
   }
