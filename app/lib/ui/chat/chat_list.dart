@@ -2163,6 +2163,10 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
   final double? Function() leadingBoundary;
   final double Function() prependCorrection;
 
+  /// 上一帧是否靠抬升把短列表贴顶。抬升撤销时要保持 offset-min 不变,
+  /// 否则 super 把 offset 夹到新 max,把视口顶那一行的用户所见顶走。
+  bool _wasLifted = false;
+
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
     // The slivers now have actual geometry. Retry this layout at the same
@@ -2172,12 +2176,24 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
       correctBy(correction);
       return false;
     }
+    final liftedBefore = _wasLifted;
+    var shouldLift = false;
     if (minScrollExtent == 0) {
       final leading = leadingBoundary();
       if (leading != null && leading.isFinite && leading > 0) {
         minScrollExtent = leading;
         maxScrollExtent = math.max(leading, maxScrollExtent);
+        shouldLift = true;
       }
+    }
+    _wasLifted = shouldLift;
+    if (liftedBefore && !shouldLift && pixels > minScrollExtent) {
+      // 短列表长到超出视口,抬升撤销。抬升态 min==max==offset,offset-min 恒为
+      // 0(贴着抬升顶部)。撤销后要保持同一视觉锚点就得保持 offset-min 不变,
+      // 也就是让 offset 落到新的自然 min。不补的话 super 把 offset 夹到新 max,
+      // 展开 reverse 段会把用户正在看的行顶走。correctBy 不打断拖动或惯性。
+      correctBy(minScrollExtent - pixels);
+      return false;
     }
     // ScrollPosition skips dimension correction on its first layout. Correct
     // that initial position here and ask the same viewport layout to retry;
