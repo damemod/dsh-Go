@@ -59,7 +59,10 @@ ScrollPosition _block(WidgetTester tester) {
 
 Future<void> _expand(WidgetTester tester) async {
   final pill = find.byType(ThinkingPill).first;
-  await tester.tap(find.descendant(of: pill, matching: find.text('思考中')).first);
+  // 流式时标签是「思考中」,一轮结束(非流式)后是「思考」:两者都能点开。
+  final active = find.descendant(of: pill, matching: find.text('思考中'));
+  final idle = find.descendant(of: pill, matching: find.text('思考'));
+  await tester.tap((active.evaluate().isNotEmpty ? active : idle).first);
   await pumpFrames(tester, 8);
 }
 
