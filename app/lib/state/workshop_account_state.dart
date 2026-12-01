@@ -79,6 +79,12 @@ final workshopAccountWaitProvider = Provider<Future<void> Function(Duration)>(
 );
 
 class WorkshopAccountController extends Notifier<WorkshopAccountState> {
+  WorkshopAccountController({this.storageKey = workshopAccountKey, this.scope = ''});
+
+  /// Where the account is kept, and the OAuth scopes it asks for. A second
+  /// account (e.g. for reading pull requests) uses its own key and scope.
+  final String storageKey, scope;
+
   /// Bumped by every start, cancel and sign-out, so a poll that is still
   /// running for an earlier attempt can tell it no longer applies.
   int _attempt = 0;
@@ -107,7 +113,7 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
   Future<void> _restore(SecretStore store, int attempt) async {
     var next = _signedOut;
     try {
-      final saved = jsonDecode(await store.read(workshopAccountKey) ?? 'null');
+      final saved = jsonDecode(await store.read(storageKey) ?? 'null');
       if (saved case {'token': final String token, 'id': final int id, 'login': final String login}
           when RegExp(r'^[A-Za-z0-9_]{1,255}$').hasMatch(token) && id > 0) {
         next = WorkshopAccountState(phase: WorkshopAccountPhase.signedIn, id: id, login: login,
@@ -133,7 +139,7 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
       final clientId = (await client.capabilities()).account.clientId;
       if (!_live(attempt)) return;
       if (clientId == null) workshopInvalid('workshop_account_unconfigured');
-      final code = await github.requestCode(clientId);
+      final code = await github.requestCode(clientId, scope: scope);
       if (!_live(attempt)) return;
       state = WorkshopAccountState(phase: WorkshopAccountPhase.awaitingCode, userCode: code.userCode,
         verificationUri: code.verificationUri, expiresAt: DateTime.now().add(code.expiresIn));
@@ -161,7 +167,7 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
             // meanwhile deletes after this write rather than before it.
             await _inOrder(() async {
               try {
-                await store.write(workshopAccountKey, jsonEncode({'token': token, 'id': user.id, 'login': user.login}));
+                await store.write(storageKey, jsonEncode({'token': token, 'id': user.id, 'login': user.login}));
               } on Object {
                 // Still signed in for this run; the next start asks again.
               }
@@ -169,7 +175,7 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
               // sign the person in on the next start.
               if (!_live(attempt)) {
                 try {
-                  await store.delete(workshopAccountKey);
+                  await store.delete(storageKey);
                 } on Object {
                   // Restored next start; the person can sign out from there.
                 }
@@ -203,7 +209,7 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
   Future<void> signOut() async {
     _attempt++;
     final store = _store;
-    await _inOrder(() => store.delete(workshopAccountKey));
+    await _inOrder(() => store.delete(storageKey));
     if (ref.mounted) state = _signedOut;
   }
 
@@ -215,7 +221,7 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
     state = _signedOut;
     final store = _store;
     try {
-      await _inOrder(() => store.delete(workshopAccountKey));
+      await _inOrder(() => store.delete(storageKey));
     } on Object {
       // The next start restores it, the Worker refuses it again, and it ends here.
     }
