@@ -700,8 +700,8 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
     int? minIndex;
     int? maxIndex;
     for (final row in _laidOutRows()) {
-      minIndex = minIndex == null ? row.index : math.min(minIndex!, row.index);
-      maxIndex = maxIndex == null ? row.index : math.max(maxIndex!, row.index);
+      minIndex = minIndex == null ? row.index : math.min(minIndex, row.index);
+      maxIndex = maxIndex == null ? row.index : math.max(maxIndex, row.index);
     }
     if (minIndex == null || maxIndex == null) return false;
     // 行高方差大（折叠摘要行 vs 长消息行），按行号均值外推不可靠；目标在
@@ -756,6 +756,7 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   Iterable<({int index, String key, RenderBox body, double offset, double height})> _laidOutRows([List<ChatRow>? rows, int? split]) sync* {
     final table = rows ?? _rows;
     final at2split = split ?? _split;
+    final found = <({int index, String key, RenderBox body, double offset, double height})>[];
     void walk(GlobalKey sliverKey, int Function(int) rowAt) {
       final sliver = sliverKey.currentContext?.findRenderObject();
       if (sliver is! RenderSliverMultiBoxAdaptor) return;
@@ -773,19 +774,20 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
           };
         }
         if (box case RenderPadding(child: final body?) when body.hasSize) {
-          yield (
+          found.add((
             index: at,
             key: table[at].key,
             body: body,
             offset: data.layoutOffset!,
             height: body.size.height,
-          );
+          ));
         }
       }
     }
 
     walk(_beforeKey, (i) => at2split - 1 - i);
     walk(_centerKey, (i) => at2split + i);
+    yield* found;
   }
 
   /// 从行 key 反推落定消息的 seq。工具行 / 折叠组 / 草稿没有稳定 seq，返回 null。
