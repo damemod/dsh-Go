@@ -1266,18 +1266,8 @@ class _ChatListState extends ConsumerState<ChatList> with SingleTickerProviderSt
   }
 
   void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit) {
-    // 统一枚举器按旧表行号取 key：行表是纯追加式（在表头补历史、表尾长
-    // 新行），旧表仍是当前表的前缀时，行号才和屏幕上的行一一对应。
-    var samePrefix = previousRows.length <= _rows.length;
-    if (samePrefix) {
-      for (var i = 0; i < previousRows.length; i++) {
-        if (previousRows[i].key != _rows[i].key) {
-          samePrefix = false;
-          break;
-        }
-      }
-    }
-    if (!samePrefix) return;
+    // 调用点在换行表的同一帧、重新布局之前：两个 sliver 的 children 仍按
+    // 旧表旧分界建着，枚举器按旧表行号取 key 与屏幕一一对应。
     for (final row in _laidOutRows(previousRows, previousSplit)) {
       if (!_index.containsKey(row.key)) continue;
       final viewport = RenderAbstractViewport.of(row.body);

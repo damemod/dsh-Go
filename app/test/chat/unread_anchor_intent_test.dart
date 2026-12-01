@@ -31,6 +31,17 @@ const pillKey = ValueKey('unread-pill');
 
 final _t0 = DateTime(2026, 10, 23, 14, 30);
 
+/// 记录每次 markSeen 的批，供断言「跳转直接标过的只有边界之上那批」。
+class _RecordingRead extends ChatReadController {
+  final batches = <Set<int>>[];
+
+  @override
+  void markSeen(String sessionId, Iterable<int> seqs) {
+    batches.add(seqs.toSet());
+    super.markSeen(sessionId, seqs);
+  }
+}
+
 // ── widget 夹具 ──────────────────────────────────────────────────────────────
 
 Future<ChatHarness> _mount(
@@ -324,12 +335,14 @@ void main() {
       expect(_seenOf(tester, 's1').contains(20), isTrue, reason: '坏实现 seen 不更新（定位失败在副作用之前 return）');
     });
 
-    testWidgets('目标是被回收的普通消息行：跳转后该行进入视口且看过更新', (tester) async {
-      await _mount(tester, _many(30));
+    testWidgets('目标是被回收的普通消息行：跳转后该行进入视口，直接标过的只有上方那批', (tester) async {
+      final read = _RecordingRead();
+      await _mount(tester, _many(30), read: read);
       final p = _position(tester);
       p.jumpTo(p.maxScrollExtent);
       await pumpFrames(tester, 8);
       expect(find.byKey(const ValueKey('a10')), findsNothing, reason: '前置：目标行已被回收');
+      final beforeBatches = read.batches.length;
       await tester.tap(find.byKey(pillKey));
       await pumpFrames(tester, 10);
       final end = _position(tester);
@@ -337,9 +350,12 @@ void main() {
       expect(find.byKey(const ValueKey('a10')), findsOneWidget, reason: '目标行进入布局');
       final top = tester.getTopLeft(find.byKey(const ValueKey('a10'))).dy;
       expect(top, greaterThanOrEqualTo(0), reason: '目标行在视口内');
-      final seen = _seenOf(tester, 's1');
-      expect(seen.contains(10), isTrue, reason: '目标已看过（副作用后置且执行）');
-      expect(seen.contains(100), isFalse, reason: '远下方未看过的消息不因这次跳转直接被看过');
+      // 跳转直接 markSeen 的那批只含视线之上未读（earliest=10 一条）；
+      // 视口内其余行由可见性打标另行处理，不混进这一批。
+      final jumpBatches = read.batches.sublist(beforeBatches, beforeBatches + 1);
+      expect(jumpBatches, hasLength(1), reason: '点一次胶囊只发一次跳转批');
+      expect(jumpBatches.single, {10}, reason: '直接批只含边界之上未读，坏实现会混入视口内其他消息或提前清空');
+      expect(_seenOf(tester, 's1').contains(10), isTrue, reason: '副作用后置且已执行');
     });
   });
 }
