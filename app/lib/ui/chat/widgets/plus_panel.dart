@@ -18,9 +18,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../plugins/native/native_capabilities.dart';
 import '../../../plugins/native/native_model.dart';
@@ -284,7 +284,7 @@ class _ThisChatCardState extends ConsumerState<_ThisChatCard> {
 
   Future<void> _togglePlan(bool next) async {
     if (_busy) return;
-    HapticFeedback.selectionClick();
+    Feel.toggle(next);
     setState(() {
       _busy = true;
       _plan = next;
