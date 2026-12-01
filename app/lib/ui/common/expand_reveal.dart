@@ -1,4 +1,3 @@
-import 'package:flutter/rendering.dart' show RenderBox;
 import 'package:flutter/widgets.dart';
 
 import '../theme/motion.dart';

@@ -69,7 +69,7 @@ void main() {
   });
 
   testWidgets('流式 + 点开前贴底:外层追到新底,块内跳末尾继续跟', (tester) async {
-    final harness = await _mount(tester, _state([
+    await _mount(tester, _state([
           assistant(1, '', reasoning: _reasoning(40), rowKey: 'm1.0', streaming: true),
         ], running: true));
 
@@ -97,7 +97,7 @@ void main() {
 
   testWidgets('流式 + 点开前已离底:外层锚定不拽底,块内照样跳末尾', (tester) async {
     // 上面垫几条用户消息,让外层有可滚的空间。
-    final harness = await _mount(tester, _state([
+    await _mount(tester, _state([
           for (var i = 0; i < 12; i++) user(i, '早前的消息 $i'),
           assistant(20, '', reasoning: _reasoning(40), rowKey: 'm20.0', streaming: true),
         ], running: true));
@@ -120,7 +120,7 @@ void main() {
   });
 
   testWidgets('非流式点开:外层锚定,块内从顶部看', (tester) async {
-    final harness = await _mount(tester, _state([
+    await _mount(tester, _state([
           for (var i = 0; i < 12; i++) user(i, '早前的消息 $i'),
           assistant(20, '', reasoning: _reasoning(40), rowKey: 'm20.0'),
         ]));
@@ -140,7 +140,7 @@ void main() {
   });
 
   testWidgets('流式但块内上滚过:外层跟随,块内保持用户位置', (tester) async {
-    final harness = await _mount(tester, _state([
+    await _mount(tester, _state([
           assistant(1, '', reasoning: _reasoning(40), rowKey: 'm1.0', streaming: true),
         ], running: true));
     await _expand(tester);
@@ -165,7 +165,7 @@ void main() {
   });
 
   testWidgets('离底展开增高:视口顶那行不被顶走(高度补偿)', (tester) async {
-    final harness = await _mount(tester, _state([
+    await _mount(tester, _state([
           for (var i = 0; i < 12; i++) user(i, '早前的消息 $i'),
           assistant(20, '', reasoning: _reasoning(40), rowKey: 'm20.0', streaming: true),
         ], running: true));

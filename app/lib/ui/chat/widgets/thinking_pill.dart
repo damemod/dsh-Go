@@ -345,7 +345,7 @@ class _ThinkingPillState extends State<ThinkingPill> {
     }
     // 点开意图的写入口,同上只取源、不建重建依赖:只在点开那一刻写一次。
     _intentNotifier =
-        context.getElementForInheritedWidgetOfExactType<ChatExpandIntent>()?.notifier;
+        context.getElementForInheritedWidgetOfExactType<ChatExpandIntent>()?.widget.notifier;
   }
 
   /// 回到底部(false→true)复查点:把推迟的收起归一。仍在展开说明用户在读,
