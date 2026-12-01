@@ -597,9 +597,14 @@ class _ThinkingPillState extends State<ThinkingPill> {
         _header,
         // 一个槽:思考中是实时窗口,点开换成全文,一轮结束收起。展开/收起
         // 的每一帧把高度增量报给外层,离底阅读时视口顶那行不被顶走/挤走。
+        // 外层贴底时不补:贴底的跟随由列表自己接管(新内容从下方长,视口
+        // 该跟着走到新底),此时把增量从滚动位置里扣掉反而把视口拽离底。
         ExpandReveal(
           open: open && !_windowHeld,
-          onSizeDelta: (delta) => holdReversedSliver(context, delta),
+          onSizeDelta: (delta) {
+            if (_pinnedNotifier?.value ?? true) return;
+            holdReversedSliver(context, delta);
+          },
           child: _body ?? const SizedBox.shrink(),
         ),
       ],
