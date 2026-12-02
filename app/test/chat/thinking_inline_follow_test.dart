@@ -205,7 +205,11 @@ void main() {
     // 真实手势上滑:手指下按向上拖(块内回看上文 = 朝零点滚 = forward)。
     // 用拖拽而不是 jumpTo,让 UserScrollNotification 真的发出来 —— 登记
     // 只认手势,程序化 jumpTo 不算。
-    final gesture = await tester.startGesture(tester.getCenter(_pill));
+    // 起点必须在块内滚动区(Scrollable)中心:getCenter(_pill) 是块几何
+    // 中心,可能落在 header 或滚动视口之外,手势就不作用于块内滚动。
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.descendant(of: _pill, matching: find.byType(Scrollable)).first),
+    );
     await gesture.moveBy(const Offset(0, -160)); // 内容向下滑动,视口向上走
     await pumpFrames(tester, 2);
     await gesture.up();
@@ -268,7 +272,9 @@ void main() {
     final parkedMax = pos.maxScrollExtent;
 
     // 手指按住拖拽,不抬手,期间来增量。
-    final gesture = await tester.startGesture(tester.getCenter(_pill));
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.descendant(of: _pill, matching: find.byType(Scrollable)).first),
+    );
     await gesture.moveBy(const Offset(0, -120));
     await pumpFrames(tester, 2);
 
