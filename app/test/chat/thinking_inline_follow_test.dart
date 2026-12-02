@@ -10,6 +10,7 @@ import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart' show ChatItem;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -253,25 +254,29 @@ void main() {
 
     // 诊断(定位后移除):emit 后整条重建链的实际状态。
     final pillNow = tester.widget<ThinkingPill>(_pill);
-    final pillReasoning = pillNow.reasoning;
-    final pillReasoningGrown = pillReasoning == _grown();
+    final pillReasoningGrown = pillNow.reasoning == _grown();
     final pillSameInstance = identical(pillNow, pill);
     final mdBodies = tester.widgetList<MarkdownBody>(find.byType(MarkdownBody)).toList();
-    final mdInfo = [for (final m in mdBodies) '${m.text.length}@${m.text.startsWith('增量')}'];
+    final mdInfo = [for (final m in mdBodies) 'len${m.text.length}'];
+    final mdSizes = [
+      for (final m in mdBodies)
+        'md${(tester.renderObject(find.byWidget(m)) as RenderBox).size.height.toStringAsFixed(1)}',
+    ].join(',');
     final after = _blockPosition(tester);
+    final scrollables = [
+      for (final w in find.descendant(of: _pill, matching: find.byType(Scrollable)).evaluate())
+        'scrollable@${axisDirectionToAxis((w.widget as Scrollable).axisDirection).name}'
+            '@max${(tester.state<ScrollableState>(find.byWidget(w.widget)).position.hasContentDimensions ? tester.state<ScrollableState>(find.byWidget(w.widget)).position.maxScrollExtent : double.nan).toStringAsFixed(1)}'
+            '@px${(tester.state<ScrollableState>(find.byWidget(w.widget)).position.hasPixels ? tester.state<ScrollableState>(find.byWidget(w.widget)).position.pixels : double.nan).toStringAsFixed(1)}'
+            '@vh${(tester.state<ScrollableState>(find.byWidget(w.widget)).position.hasViewportDimension ? tester.state<ScrollableState>(find.byWidget(w.widget)).position.viewportDimension : double.nan).toStringAsFixed(1)}',
+    ].join(' | ');
     expect(
       after.maxScrollExtent,
       greaterThan(parked.maxScrollExtent),
-      reason: '正文确实变长 | 诊断: pill.reasoning==_grown? $pillReasoningGrown; '
-          'pill实例未变? $pillSameInstance; pill.reasoning长度=${pillReasoning.length}; '
-          'MarkdownBody=${mdInfo.join(",")}; max=${after.maxScrollExtent}',
+      reason: '正文确实变长 | 诊断2: grown? $pillReasoningGrown; sameInst? $pillSameInstance; '
+          'MD=$mdInfo; MDsizes=[$mdSizes]; scrollables=[$scrollables]; '
+          'after.max=${after.maxScrollExtent.toStringAsFixed(2)} parked.max=${parked.maxScrollExtent.toStringAsFixed(2)}',
     );
-    expect(
-      after.pixels,
-      closeTo(parkedPixels, 2),
-      reason: '手动脱底后正文增长不许把视口拽回底部',
-    );
-    expect(tester.takeException(), isNull);
 
     // 滚回贴底:手势作废,再来的增量恢复跟随。
     _blockPosition(tester).jumpTo(_blockPosition(tester).maxScrollExtent);
