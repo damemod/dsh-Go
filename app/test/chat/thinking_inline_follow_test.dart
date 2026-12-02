@@ -202,7 +202,10 @@ void main() {
     pos.jumpTo(pos.maxScrollExtent);
     await pumpFrames(tester, 2);
 
-    // 真实手势上滑:手指下按向上拖(块内回看上文 = 朝零点滚 = forward)。
+    // 真实手势回看:手指**往下**拖(moveBy y 为正)=内容向下移=露出上方
+    // 上文=朝零点滚。块内是正常布局(像素正方向=朝新内容),这个方向的
+    // UserScrollNotification 是 reverse —— 与外层 center 布局的历史段
+    // (growthDirection=reverse,回看=pixels 增=forward)枚举相反。
     // 用拖拽而不是 jumpTo,让 UserScrollNotification 真的发出来 —— 登记
     // 只认手势,程序化 jumpTo 不算。
     // 起点必须是块内**纵向**滚动区:byType(Scrollable) 会先命中正文里
@@ -218,7 +221,7 @@ void main() {
         ).first,
       ),
     );
-    await gesture.moveBy(const Offset(0, -160)); // 内容向下滑动,视口向上走
+    await gesture.moveBy(const Offset(0, 160)); // 内容向下移,露出上文,视口离底
     await pumpFrames(tester, 2);
     await gesture.up();
     await pumpFrames(tester, 4);
@@ -290,7 +293,7 @@ void main() {
         ).first,
       ),
     );
-    await gesture.moveBy(const Offset(0, -120));
+    await gesture.moveBy(const Offset(0, 120)); // 往下拖=回看上文
     await pumpFrames(tester, 2);
 
     harness.controllers['s1']!.emit(_state([
