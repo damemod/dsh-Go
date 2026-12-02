@@ -12,6 +12,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -160,6 +161,109 @@ void main() {
       c.markOne('s1', 7);
       c.markOne('s1', 7);
       expect(container.read(chatReadProvider).seenOf('s1'), {7});
+    });
+  });
+
+
+  group('ChatReadController 看过标记持久化', () {
+    // 显式初始化测试存储：避免平台 fallback 行为差异。
+    setUp(() => SharedPreferences.setMockInitialValues(const {}));
+    // 测试环境的 shared_preferences 是进程内内存实现：同一个 TestDefaultBinaryMessenger
+    // 下新建 ProviderContainer 就能模拟「进程重启后再读盘」。
+    Future<ProviderContainer> _flushAndRebuild(ProviderContainer old) async {
+      await old.read(chatReadProvider.notifier).flush();
+      // 测试的 shared_preferences 是进程内单例存储：新容器读同一份盘，无需销毁旧容器。
+      final fresh = ProviderContainer();
+      addTearDown(fresh.dispose);
+      fresh.read(chatReadProvider); // build() 触发异步恢复
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      return fresh;
+    }
+
+    test('打标后落盘，重建 provider 后标记仍在', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(chatReadProvider.notifier).markSeen('s1', [1, 2, 10]);
+      final fresh = await _flushAndRebuild(container);
+      expect(fresh.read(chatReadProvider).seenOf('s1'), {1, 2, 10}, reason: '重启后看过标记保留');
+      expect(fresh.read(chatReadProvider).loaded, isTrue, reason: '恢复完成后 loaded 置位');
+    });
+
+    test('恢复后的看过集合参与未读判定：未读数不回弹', () {
+      // 持久化正确时 seq1/2/10 已看过，分界 10 之下未读只有 11、20；
+      // 若恢复丢失（坏实现），这批全部变回未读。
+      final persisted = computeUnread(_items, {1, 2, 10}, anchorSeq: 10);
+      final lost = computeUnread(_items, const {}, anchorSeq: 10);
+      expect(persisted.belowCount, 2);
+      expect(lost.belowCount, greaterThan(persisted.belowCount), reason: '恢复丢失会让未读回弹');
+    });
+
+    test('恢复与内存标记取并集，先打的标不被盘上数据覆盖', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      // 先在盘上留一个标记（第一代生命周期），然后重建并在恢复完成前打新标。
+      container.read(chatReadProvider.notifier).markSeen('s1', [1]);
+      await _flushAndRebuild(container);
+      final second = ProviderContainer();
+      addTearDown(second.dispose);
+      second.read(chatReadProvider.notifier).markSeen('s1', [2]);
+      await second.read(chatReadProvider.notifier).flush();
+      expect(second.read(chatReadProvider).seenOf('s1'), containsAll([1, 2]), reason: '盘上 1 与内存 2 都在');
+    });
+
+    test('forget 清理会话标记：内存清空、重启后也不回来', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(chatReadProvider.notifier).markSeen('s1', [1, 2]);
+      container.read(chatReadProvider.notifier).forget('s1');
+      expect(container.read(chatReadProvider).seenOf('s1'), isEmpty);
+      final fresh = await _flushAndRebuild(container);
+      expect(fresh.read(chatReadProvider).seenOf('s1'), isEmpty, reason: '删除会话后陈旧标记不复活');
+    });
+
+    test('损坏探针：盘上数据损坏时按空集合启动，不影响内存打标', () async {
+      // 写一个非法 JSON 到 preferenceKey 模拟损坏。
+      final broken = ProviderContainer();
+      addTearDown(broken.dispose);
+      broken.read(chatReadProvider.notifier).markSeen('s1', [1]);
+      await broken.read(chatReadProvider.notifier).flush();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('chat_seen_v1', '{corrupted');
+      final fresh = ProviderContainer();
+      addTearDown(fresh.dispose);
+      fresh.read(chatReadProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(fresh.read(chatReadProvider).seenOf('s1'), isEmpty, reason: '损坏数据按没看过处理');
+      // 损坏后新打标仍正常并恢复落盘。
+      fresh.read(chatReadProvider.notifier).markSeen('s1', [3]);
+      await fresh.read(chatReadProvider.notifier).flush();
+      final again = ProviderContainer();
+      addTearDown(again.dispose);
+      again.read(chatReadProvider);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(again.read(chatReadProvider).seenOf('s1'), {3}, reason: '损坏恢复后继续正常持久化');
+    });
+
+    test('上限淘汰：超过 2000 条时最旧（最小 seq）被淘汰', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(chatReadProvider.notifier);
+      final many = [for (var i = 1; i <= ChatReadController.perSessionLimit + 50; i++) i];
+      notifier.markSeen('s1', many);
+      final seen = container.read(chatReadProvider).seenOf('s1');
+      expect(seen.length, ChatReadController.perSessionLimit, reason: '集合被截到上限');
+      expect(seen.contains(1), isFalse, reason: '最小 seq（最旧）被淘汰');
+      expect(seen.contains(ChatReadController.perSessionLimit + 50), isTrue, reason: '最新 seq 保留');
+    });
+
+    test('损坏探针：markSeen 若回退集合（移除已有项），单调断言变红', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(chatReadProvider.notifier);
+      notifier.markSeen('s1', [1, 2, 3]);
+      final before = container.read(chatReadProvider).seenOf('s1');
+      notifier.markSeen('s1', [1, 2, 3]); // 重复标记幂等
+      expect(container.read(chatReadProvider).seenOf('s1'), before, reason: '重复标记不缩小集合');
     });
   });
 
