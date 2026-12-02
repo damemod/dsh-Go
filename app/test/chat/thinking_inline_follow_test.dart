@@ -10,7 +10,6 @@ import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart' show ChatItem;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
