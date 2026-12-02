@@ -275,7 +275,7 @@ void main() {
       greaterThan(parked.maxScrollExtent),
       reason: '正文确实变长 | 诊断2: grown? $pillReasoningGrown; sameInst? $pillSameInstance; '
           'MD=$mdInfo; MDsizes=[$mdSizes]; scrollables=[$scrollables]; '
-          'after.max=${after.maxScrollExtent.toStringAsFixed(2)} parked.max=${parked.maxScrollExtent.toStringAsFixed(2)}',
+          'after.max=${after.maxScrollExtent.toStringAsFixed(2)} parked.max=${parked.maxScrollExtent.toStringAsFixed(2)} parked.px=${parkedPixels.toStringAsFixed(1)}',
     );
 
     // 滚回贴底:手势作废,再来的增量恢复跟随。
