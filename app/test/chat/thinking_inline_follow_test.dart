@@ -221,7 +221,16 @@ void main() {
         ).first,
       ),
     );
-    await gesture.moveBy(const Offset(0, 160)); // 内容向下移,露出上文,视口离底
+    // 分步拖动:先小步越过手势 slop 让纵向 drag recognizer 在竞技场里
+    // accept,再累计到目标距离;单步大位移在部分竞技场配置下不触发滚动。
+    const dragTarget = 160.0;
+    var moved = 0.0;
+    while (moved < dragTarget) {
+      final step = (moved == 0) ? 30.0 : 65.0;
+      await gesture.moveBy(Offset(0, step)); // 往下拖 = 露出上文 = 朝零点滚
+      moved += step;
+      await pumpFrames(tester, 1);
+    }
     await pumpFrames(tester, 2);
     await gesture.up();
     await pumpFrames(tester, 4);
@@ -230,7 +239,8 @@ void main() {
     expect(
       parked.maxScrollExtent - parked.pixels,
       greaterThan(24),
-      reason: '前置:上滑后确实离底',
+      reason: '前置:上滑后确实离底(pixels=${parked.pixels}, max=${parked.maxScrollExtent}, '
+          'scrolling=${parked.isScrollingNotifier.value})',
     );
     final parkedPixels = parked.pixels;
 
