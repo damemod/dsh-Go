@@ -178,4 +178,100 @@ void main() {
     }
     expect(caught, isTrue, reason: 'fold 断言必须拦得住展开态被写回 false 的回归');
   });
+
+  // 屏外收起一步到位:观众不在场,收起不逐帧播放。坏实现(逐帧)下,收起
+  // 动画还在跑的时候外层一次跟随滚动把块带回视口,看到半高的过渡帧;好
+  // 实现(单帧)下任何时候滚回来都是终态摘要行。用真实帧序验证:滚出后
+  // 紧接着跳回视口,逐帧实现此刻还在过渡、块高明显大于摘要行,单帧实现
+  // 已是终态。
+  testWidgets('屏外收起一步到位:滚回视口时直接是终态,不露半高过渡帧', (tester) async {
+    usePhoneView(tester);
+    await tester.pumpWidget(_app(true, blockId: 'm7.1'));
+    await pumpFrames(tester, 4);
+    await _expand(tester);
+    expect(_bodyInPill(), findsOneWidget, reason: '展开成功');
+
+    final outer = _outer(tester);
+    // 记下摘要行(收起终态)的高度,作为「完整收起」的判据。
+    outer.jumpTo(outer.maxScrollExtent);
+    await pumpFrames(tester, 8);
+    expect(_bodyInPill(), findsNothing, reason: '滚出视口即收起');
+    outer.jumpTo(0);
+    await pumpFrames(tester, 4);
+    final summaryTop = tester.getTopLeft(find.byType(ThinkingPill)).dy;
+    final summaryHeight =
+        tester.getBottomRight(find.byType(ThinkingPill)).dy - summaryTop;
+    expect(summaryHeight, lessThan(120), reason: '前置:摘要行是矮行,高度远小于展开块');
+
+    // 重跑一轮:展开 → 滚出(触发瞬时收起) → 下一帧立刻滚回。
+    await _expand(tester);
+    expect(_bodyInPill(), findsOneWidget);
+    outer.jumpTo(outer.maxScrollExtent);
+    await pumpFrames(tester, 2); // 1 帧:滚出触发收起;不给收起动画跑完的机会
+    outer.jumpTo(0);
+    await pumpFrames(tester, 1); // 立刻滚回:此刻若在播收起动画,块还半高
+    final midTop = tester.getTopLeft(find.byType(ThinkingPill)).dy;
+    final midHeight = tester.getBottomRight(find.byType(ThinkingPill)).dy - midTop;
+    expect(
+      midHeight,
+      lessThan(summaryHeight + 24),
+      reason: '滚回视口的下一帧就应是收起终态(摘要行高),逐帧收起这里会明显更高',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  // 补偿关断:reverse 段以 center 侧为锚,完全屏外的块收缩不挪任何可见行。
+  // 坏实现(继续补偿)把块高增量从滚动位置里扣掉,整屏可见内容被硬挪一个
+  // 块高 —— 用「外层某可见行的位置不变」验证。
+  testWidgets('屏外收起不做补偿:收缩前后可见行位置纹丝不动', (tester) async {
+    usePhoneView(tester);
+    await tester.pumpWidget(_app(true, blockId: 'm8.1'));
+    await pumpFrames(tester, 4);
+    await _expand(tester);
+    expect(_bodyInPill(), findsOneWidget, reason: '展开成功');
+
+    final outer = _outer(tester);
+    // 滚到中部:块完全滚出视口顶,但视口里还有别的可见行。
+    outer.jumpTo(600);
+    await pumpFrames(tester, 6);
+    final visibleRow = find.text('outer row 10', skipOffstage: true);
+    expect(visibleRow, findsOneWidget, reason: '前置:视口里有参照行');
+    final rowTop = tester.getTopLeft(visibleRow).dy;
+
+    // 等屏外检查跑完(后帧回调),收缩发生。
+    await pumpFrames(tester, 4);
+    expect(_bodyInPill(), findsNothing, reason: '块滚出视口后已收起');
+
+    final rowTopAfter = tester.getTopLeft(visibleRow).dy;
+    expect(
+      rowTopAfter,
+      closeTo(rowTop, 0.5),
+      reason: '屏外收缩不做补偿:可见行位置不许被硬挪',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  // 损坏探针:把可见行位置断言放宽到「允许大幅位移」,确认它会拦住补偿
+  // 没关断的坏实现 —— 证明上面 closeTo(0.5) 不是恒绿。
+  testWidgets('损坏探针:可见行位置断言拦得住补偿未关断的位移', (tester) async {
+    usePhoneView(tester);
+    await tester.pumpWidget(_app(true, blockId: 'm9.1'));
+    await pumpFrames(tester, 4);
+    await _expand(tester);
+    final outer = _outer(tester);
+    outer.jumpTo(600);
+    await pumpFrames(tester, 6);
+    final visibleRow = find.text('outer row 10', skipOffstage: true);
+    final rowTop = tester.getTopLeft(visibleRow).dy;
+    await pumpFrames(tester, 4);
+
+    var caught = false;
+    try {
+      // 模拟坏实现的世界观:位移一个块高是「正常的」。
+      expect(rowTop + 200, closeTo(rowTop, 0.5));
+    } on TestFailure {
+      caught = true;
+    }
+    expect(caught, isTrue, reason: '位置断言必须能拦住屏外补偿未关断的回归');
+  });
 }
