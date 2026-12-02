@@ -189,13 +189,15 @@ void main() {
       expect(fresh.read(chatReadProvider).loaded, isTrue, reason: '恢复完成后 loaded 置位');
     });
 
-    test('恢复后的看过集合参与未读判定：未读数不回弹', () {
-      // 持久化正确时 seq1/2/10 已看过，分界 10 之下未读只有 11、20；
-      // 若恢复丢失（坏实现），这批全部变回未读。
+    test('恢复后的看过集合参与未读判定：上方未读不回弹', () {
+      // 持久化正确时 seq1/2/10 已看过，分界 10 之上的未读清零；
+      // 若恢复丢失（坏实现），这批全部变回上方未读。
+      // computeUnread 的 below 侧不计 seen（分界之下的实时未读），seen
+      // 只作用于 above 侧 —— 回弹发生在 aboveCount，不在 belowCount。
       final persisted = computeUnread(_items, {1, 2, 10}, anchorSeq: 10);
       final lost = computeUnread(_items, const {}, anchorSeq: 10);
-      expect(persisted.belowCount, 2);
-      expect(lost.belowCount, greaterThan(persisted.belowCount), reason: '恢复丢失会让未读回弹');
+      expect(persisted.aboveCount, 0);
+      expect(lost.aboveCount, greaterThan(persisted.aboveCount), reason: '恢复丢失会让上方未读回弹');
     });
 
     test('恢复与内存标记取并集，先打的标不被盘上数据覆盖', () async {
@@ -268,6 +270,10 @@ void main() {
   });
 
   group('ChatList 未读桥接', () {
+    // shared_preferences 的测试实现是进程级单例：前一个 group（持久化）落
+    // 盘的标记会被本组 ChatList 的异步恢复读回来，未读判定全变。每组先清
+    // 盘，组内用例从同一空白盘出发。
+    setUp(() => SharedPreferences.setMockInitialValues(const {}));
     testWidgets('进入视口即看过，不区分发送方、不设停留计时', (tester) async {
       final harness = await _mount(tester, _many(6));
       final before = _seenOf(tester, 's1').length;
@@ -353,6 +359,9 @@ void main() {
   });
 
   group('跳转覆盖：折叠块与回收行', () {
+    // 同样先清盘:跳转用例依赖「上方全部未看」的前置,盘上陈旧标记会
+    // 让 earliestAboveSeq 变 null,胶囊不出现、跳转批为空。
+    setUp(() => SharedPreferences.setMockInitialValues(const {}));
     // 折叠造数：一轮 completed 收进一行 TurnProcessRow（key=tp20），里面收
     // 一条中间助手消息（seq 20，最早未读）和 8 个工具调用（seq 40..170），
     // 最终回答 seq 180 留在外面；后面一轮新对话把列表拉长到远超视口。
