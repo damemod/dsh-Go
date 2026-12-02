@@ -245,14 +245,15 @@ class _ThinkingPillState extends State<ThinkingPill> {
     }
   }
 
-  /// 块内的滚动通知:手势证据在这里。`ScrollDirection.forward` = 朝偏移零点
-  /// 滚(官方文档:toward the zero position),块内就是手指往下滑、回看上文,
-  /// 与外层列表 _applyScroll 用 forward 表达「往回看、离开底部」同一语义;
+  /// 块内的滚动通知:手势证据在这里。块内是正常布局(非 center 反向段):朝偏移零点滚 = 看上文,对应
+  /// ScrollDirection.reverse,与外层 center 布局下 forward 表达「往回看」
+  /// 相反 —— 外层历史段 growthDirection 是 reverse,像素正方向就是朝历史,
+  /// 块内像素正方向是朝新内容,同一次「回看」手势在两层的方向枚举相反。
   /// 只有真实手势(UserScrollNotification)登记,惯性(ballistic)与程序自己
   /// 的追底 jumpTo 都不算。登记本身不改滚动位置,只让后续流式增量的追底
   /// 判定尊重这次手势(见 didUpdateWidget 里的统一判定)。
   bool _onBlockScrollNotification(ScrollNotification n) {
-    if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
+    if (n is UserScrollNotification && n.direction == ScrollDirection.reverse) {
       _blockDetached = true;
     }
     return false;
