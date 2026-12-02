@@ -213,7 +213,7 @@ void main() {
         find.descendant(
           of: _pill,
           matching: find.byWidgetPredicate(
-            (w) => w is SingleChildScrollView && w.axis == Axis.vertical,
+            (w) => w is Scrollable && axisDirectionToAxis(w.axisDirection) == Axis.vertical,
           ),
         ).first,
       ),
@@ -285,7 +285,7 @@ void main() {
         find.descendant(
           of: _pill,
           matching: find.byWidgetPredicate(
-            (w) => w is SingleChildScrollView && w.axis == Axis.vertical,
+            (w) => w is Scrollable && axisDirectionToAxis(w.axisDirection) == Axis.vertical,
           ),
         ).first,
       ),
