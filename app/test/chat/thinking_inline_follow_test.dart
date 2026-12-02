@@ -239,6 +239,8 @@ void main() {
 
     final parked = _blockPosition(tester);
     final pill = tester.widget<ThinkingPill>(_pill);
+    final mdBefore = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
+    final mdHBefore = (tester.renderObject(find.byWidget(mdBefore)) as RenderBox).size.height;
     expect(
       parked.maxScrollExtent - parked.pixels,
       greaterThan(24),
@@ -275,7 +277,7 @@ void main() {
       greaterThan(parked.maxScrollExtent),
       reason: '正文确实变长 | 诊断2: grown? $pillReasoningGrown; sameInst? $pillSameInstance; '
           'MD=$mdInfo; MDsizes=[$mdSizes]; scrollables=[$scrollables]; '
-          'after.max=${after.maxScrollExtent.toStringAsFixed(2)} parked.max=${parked.maxScrollExtent.toStringAsFixed(2)} parked.px=${parkedPixels.toStringAsFixed(1)}',
+          'after.max=${after.maxScrollExtent.toStringAsFixed(2)} parked.max=${parked.maxScrollExtent.toStringAsFixed(2)} parked.px=${parkedPixels.toStringAsFixed(1)} mdHBefore=${mdHBefore.toStringAsFixed(1)}',
     );
 
     // 滚回贴底:手势作废,再来的增量恢复跟随。
