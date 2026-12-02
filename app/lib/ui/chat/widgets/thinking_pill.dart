@@ -216,6 +216,11 @@ class _ThinkingPillState extends State<ThinkingPill> {
   /// 跳到块内末尾接着跟。
   bool _blockPinnedBefore = false;
 
+  /// 用户已在块内手动上滑离开贴底:此后流式增量不再把块内视口拽回末尾,
+  /// 直到用户自己回到底部。对应外层列表的 _pinned/_held 语义 —— 手动
+  /// 脱底的意图优先于自动跟随。点开(重新展开)与回到底部时清除。
+  bool _blockDetached = false;
+
   @override
   void initState() {
     super.initState();
@@ -233,6 +238,24 @@ class _ThinkingPillState extends State<ThinkingPill> {
     final position = _scrollController.position;
     final show = position.viewportDimension > 0 && position.pixels >= position.viewportDimension;
     if (_showJump.value != show) _showJump.value = show;
+    // 用户滚回贴底:解除手动脱底,流式增量恢复把视口带向末尾。这里只读
+    // 位置,不追底 —— 追底仍由增量到达时的一处判定统一负责。
+    if (_blockDetached && position.maxScrollExtent - position.pixels <= _followSlop) {
+      _blockDetached = false;
+    }
+  }
+
+  /// 块内的滚动通知:手势证据在这里。`ScrollDirection.forward` = 朝偏移零点
+  /// 滚(官方文档:toward the zero position),块内就是手指往下滑、回看上文,
+  /// 与外层列表 _applyScroll 用 forward 表达「往回看、离开底部」同一语义;
+  /// 只有真实手势(UserScrollNotification)登记,惯性(ballistic)与程序自己
+  /// 的追底 jumpTo 都不算。登记本身不改滚动位置,只让后续流式增量的追底
+  /// 判定尊重这次手势(见 didUpdateWidget 里的统一判定)。
+  bool _onBlockScrollNotification(ScrollNotification n) {
+    if (n is UserScrollNotification && n.direction == ScrollDirection.forward) {
+      _blockDetached = true;
+    }
+    return false;
   }
 
   /// 外层对话列表滚动了:帧后统一复查本块是否滚出可见视口。滚动回调每帧多次,
@@ -247,14 +270,11 @@ class _ThinkingPillState extends State<ThinkingPill> {
     });
   }
 
-  /// 用 RenderBox 在外层视口里的位置判断本块是否**完全**滚出可见区域:下沿越过
-  /// 视口顶、或上沿越过视口底。fold 后块仍在视口内时不成立,不误伤跨 fold 展开态。
-  /// 取本块往上最顶层的滚动视口作参照:块内 SingleChildScrollView 也是
-  /// RenderAbstractViewport,RenderAbstractViewport.of 会先撞上它,故沿 parent
-  /// 链记录最后一个;外层无论是 CustomScrollView 还是 SingleChildScrollView 都成立。
-  void _collapseIfOffscreen() {
+  /// 本块当前是否**完全**在外层滚动视口之外(与 [_collapseIfOffscreen] 同一
+  /// 判定,抽出来给补偿门复用)。
+  bool _blockFullyOffscreen() {
     final box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize || !box.attached) return;
+    if (box is! RenderBox || !box.hasSize || !box.attached) return false;
     RenderBox? viewport;
     RenderObject? node = box.parent;
     while (node != null) {
@@ -262,10 +282,36 @@ class _ThinkingPillState extends State<ThinkingPill> {
       if (boxNode != null && node is RenderAbstractViewport) viewport = boxNode;
       node = node.parent;
     }
-    if (viewport == null) return;
+    if (viewport == null) return false;
     final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
-    if (top + box.size.height <= 0 || top >= viewport.size.height) _collapseExpanded();
+    return top + box.size.height <= 0 || top >= viewport.size.height;
   }
+
+  /// 用 RenderBox 在外层视口里的位置判断本块是否**完全**滚出可见区域:下沿越过
+  /// 视口顶、或上沿越过视口底。fold 后块仍在视口内时不成立,不误伤跨 fold 展开态。
+  /// 取本块往上最顶层的滚动视口作参照:块内 SingleChildScrollView 也是
+  /// RenderAbstractViewport,RenderAbstractViewport.of 会先撞上它,故沿 parent
+  /// 链记录最后一个;外层无论是 CustomScrollView 还是 SingleChildScrollView 都成立。
+  ///
+  /// 触发的收起**一步到位**、不播逐帧动画:观众不在场,收起动画跑的那段
+  /// 时间里一次外层跟随/补偿滚动把块带回视口,看到的就是半高的过渡帧
+  /// (「收缩那一刻在屏外会跳出动画,然后再恢复正常」)。瞬时收起后无论
+  /// 何时滚回来,看到的都是终态的摘要行。
+  void _collapseIfOffscreen() {
+    if (_blockFullyOffscreen()) _collapseByOffscreen();
+  }
+
+  /// 屏外自动收起:直接进收起终态,跳过逐帧动画(见 [_collapseIfOffscreen])。
+  void _collapseByOffscreen() {
+    setState(() => _expanded = false);
+    _collapseInstantly = true;
+    _rememberExpanded(false);
+    _deferredClose = false;
+  }
+
+  /// 本次收起是否为屏外触发的瞬时收起:build 时交给 [ExpandReveal.animate],
+  /// 消费一次即清。
+  bool _collapseInstantly = false;
 
   @override
   void didUpdateWidget(ThinkingPill oldWidget) {
@@ -289,9 +335,15 @@ class _ThinkingPillState extends State<ThinkingPill> {
     // 展开态 + 流式原文增长:内容变高**之前**记下是否贴底,变高后 postFrame 追到新末尾。
     // 判定必须在这里做——layout 后 maxScrollExtent 变大,事后比会把"用户上翻看历史"
     // 误判成贴底而把视口拽回底部。用与外层主对话流 _atBottom 同量级的容差。
+    // 两个例外都不追:用户已手动上滑脱底(手动意图优先,回到底部才恢复跟随);
+    // 手势/惯性还在进行(此刻 jumpTo 会打断拖动,把用户拽走 —— 脱底判据
+    // 由手势自己的落点决定,增量到达只负责"贴着时"带上新末尾)。
     if (_expanded && widget.reasoning != oldWidget.reasoning) {
       final position = _scrollController.hasClients ? _scrollController.position : null;
-      final pinned = position == null || position.maxScrollExtent - position.pixels <= _followSlop;
+      final pinned = position == null ||
+          (!_blockDetached &&
+              !position.isScrollingNotifier.value &&
+              position.maxScrollExtent - position.pixels <= _followSlop);
       if (pinned) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_scrollController.hasClients) return;
@@ -397,12 +449,17 @@ class _ThinkingPillState extends State<ThinkingPill> {
       final position = _scrollController.hasClients ? _scrollController.position : null;
       _blockPinnedBefore = position == null || position.maxScrollExtent - position.pixels <= _followSlop;
     }
+    // 重新点开是一次新的跟随会话:之前的手动脱底不再延续(块内位置归零、
+    // 从头看),流式时按点开那一刻的块内贴底状态决定是否追到末尾。
+    if (next) _blockDetached = false;
     setState(() => _expanded = next);
     _rememberExpanded(next);
     if (!next) _deferredClose = false;
     if (next && widget.streaming && _blockPinnedBefore) {
       // 流式且块内原来贴着底:限高容器挂载、首帧布局后跳到末尾接着跟。
       // 不是流式就没有新内容可跟,从顶部看;块内上滚过则保持用户的位置。
+      // 点开那一刻手势没在拖动,这里不设 _blockDetached;展开后的跟随
+      // 由增量到达时的统一判定接管,手动上滑立即生效。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_scrollController.hasClients) return;
         _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
@@ -587,19 +644,24 @@ class _ThinkingPillState extends State<ThinkingPill> {
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             // 展开全文限高、内部可滚:再长的思考也不把视口撑爆。只夹展开态,
             // 实时窗口照旧按行瞬长、不做限高(那一段本来就越短越清楚)。
+            // NotificationListener 提供手势证据:只有真实手指拖动(direction
+            // forward = 往回看)才登记手动脱底,程序自己的追底 jumpTo 不算。
             child: _expanded
-                ? _ScrollCapped(
-                    controller: _scrollController,
-                    showJump: _showJump,
-                    onJumpToTop: () {
-                      final duration = AppMotion.of(context, AppMotion.quick);
-                      if (duration == Duration.zero) {
-                        _scrollController.jumpTo(0);
-                      } else {
-                        _scrollController.animateTo(0, duration: duration, curve: AppMotion.std);
-                      }
-                    },
-                    child: reasoningBody(),
+                ? NotificationListener<ScrollNotification>(
+                    onNotification: _onBlockScrollNotification,
+                    child: _ScrollCapped(
+                      controller: _scrollController,
+                      showJump: _showJump,
+                      onJumpToTop: () {
+                        final duration = AppMotion.of(context, AppMotion.quick);
+                        if (duration == Duration.zero) {
+                          _scrollController.jumpTo(0);
+                        } else {
+                          _scrollController.animateTo(0, duration: duration, curve: AppMotion.std);
+                        }
+                      },
+                      child: reasoningBody(),
+                    ),
                   )
                 : reasoningBody(),
           ),
@@ -607,6 +669,10 @@ class _ThinkingPillState extends State<ThinkingPill> {
       );
     }
 
+    // 屏外收起判据消费点见下方 ExpandReveal 调用:animate 与补偿由
+    // _collapseInstantly 一次决定。
+    final instant = _collapseInstantly;
+    _collapseInstantly = false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -621,10 +687,17 @@ class _ThinkingPillState extends State<ThinkingPill> {
         // _followOnExpand,和列表 _applyMetrics 消费的同一次 intent 判据
         // (streaming && pinnedBefore)严格一致;用实时 widget.streaming 会在
         // 展开期间一轮结束时从 true 翻成 false,判据突变把视口拽离底。
+        // 屏外触发的收起不播动画(animate:false,见 _collapseByOffscreen),
+        // 一步到位,消除滚回视口时露出的半高过渡帧;同时关掉补偿(reverse
+        // 段以 center 侧为锚,块完全屏外时它的收缩不挪任何可见行,把增量
+        // 从滚动位置里扣掉反而把整屏可见内容硬挪一个块高)。标志按次消费:
+        // 这次 build 交出去就清掉,后续手动收起仍走逐帧动画和补偿。
         ExpandReveal(
           open: open && !_windowHeld,
+          animate: !instant,
           onSizeDelta: (delta) {
             if (_followOnExpand) return;
+            if (instant) return;
             holdReversedSliver(context, delta);
           },
           child: _body ?? const SizedBox.shrink(),
