@@ -170,7 +170,7 @@ void main() {
     setUp(() => SharedPreferences.setMockInitialValues(const {}));
     // 测试环境的 shared_preferences 是进程内内存实现：同一个 TestDefaultBinaryMessenger
     // 下新建 ProviderContainer 就能模拟「进程重启后再读盘」。
-    Future<ProviderContainer> _flushAndRebuild(ProviderContainer old) async {
+    Future<ProviderContainer> flushAndRebuild(ProviderContainer old) async {
       await old.read(chatReadProvider.notifier).flush();
       // 测试的 shared_preferences 是进程内单例存储：新容器读同一份盘，无需销毁旧容器。
       final fresh = ProviderContainer();
@@ -184,7 +184,7 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       container.read(chatReadProvider.notifier).markSeen('s1', [1, 2, 10]);
-      final fresh = await _flushAndRebuild(container);
+      final fresh = await flushAndRebuild(container);
       expect(fresh.read(chatReadProvider).seenOf('s1'), {1, 2, 10}, reason: '重启后看过标记保留');
       expect(fresh.read(chatReadProvider).loaded, isTrue, reason: '恢复完成后 loaded 置位');
     });
@@ -203,7 +203,7 @@ void main() {
       addTearDown(container.dispose);
       // 先在盘上留一个标记（第一代生命周期），然后重建并在恢复完成前打新标。
       container.read(chatReadProvider.notifier).markSeen('s1', [1]);
-      await _flushAndRebuild(container);
+      await flushAndRebuild(container);
       final second = ProviderContainer();
       addTearDown(second.dispose);
       second.read(chatReadProvider.notifier).markSeen('s1', [2]);
@@ -217,7 +217,7 @@ void main() {
       container.read(chatReadProvider.notifier).markSeen('s1', [1, 2]);
       container.read(chatReadProvider.notifier).forget('s1');
       expect(container.read(chatReadProvider).seenOf('s1'), isEmpty);
-      final fresh = await _flushAndRebuild(container);
+      final fresh = await flushAndRebuild(container);
       expect(fresh.read(chatReadProvider).seenOf('s1'), isEmpty, reason: '删除会话后陈旧标记不复活');
     });
 
