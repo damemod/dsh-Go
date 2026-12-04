@@ -6,6 +6,7 @@
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart';
+import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart' show ChatItem;
 import 'package:flutter/material.dart';
@@ -185,5 +186,153 @@ void main() {
       caught = true;
     }
     expect(caught, isTrue, reason: '跟底断言必须能拦住正文变高却停在旧位置的回归');
+  });
+
+  // 手动脱底:用户上滑回看上文(手势证据 = UserScrollNotification 的
+  // ScrollDirection.forward,朝偏移零点滚),之后正文增长不把视口拽回底;
+  // 滚回贴底后手势作废,下一条增量恢复跟随。坏实现(无脱底登记)第一段
+  // 就会拽回。
+  testWidgets('块内上滑脱底后正文增长不拽回,滚回贴底后恢复跟随', (tester) async {
+    final harness = await _mount(tester, _state([
+      assistant(1, '', reasoning: _long(), rowKey: 'm1.0', streaming: true),
+    ], running: true));
+    await _expand(tester);
+
+    final pos = _blockPosition(tester);
+    expect(pos.maxScrollExtent, greaterThan(200), reason: '前置:内容足够长');
+    pos.jumpTo(pos.maxScrollExtent);
+    await pumpFrames(tester, 2);
+
+    // 真实手势回看:手指**往下**拖(moveBy y 为正)=内容向下移=露出上方
+    // 上文=朝零点滚。块内是正常布局(像素正方向=朝新内容),这个方向的
+    // UserScrollNotification 是 reverse —— 与外层 center 布局的历史段
+    // (growthDirection=reverse,回看=pixels 增=forward)枚举相反。
+    // 用拖拽而不是 jumpTo,让 UserScrollNotification 真的发出来 —— 登记
+    // 只认手势,程序化 jumpTo 不算。
+    // 起点必须是块内**纵向**滚动区:byType(Scrollable) 会先命中正文里
+    // 横向代码块的滚动区(深度优先第一个),竖向拖动打不到块内竖向视口,
+    // pixels 不动、离底前置恒不成立。限定 axis==Axis.vertical。
+    final gesture = await tester.startGesture(
+      tester.getCenter(
+        find.descendant(
+          of: _pill,
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+          ),
+        ).first,
+      ),
+    );
+    // 分步拖动:先小步越过手势 slop 让纵向 drag recognizer 在竞技场里
+    // accept,再累计到目标距离;单步大位移在部分竞技场配置下不触发滚动。
+    const dragTarget = 160.0;
+    var moved = 0.0;
+    while (moved < dragTarget) {
+      final step = (moved == 0) ? 30.0 : 65.0;
+      await gesture.moveBy(Offset(0, step)); // 往下拖 = 露出上文 = 朝零点滚
+      moved += step;
+      await pumpFrames(tester, 1);
+    }
+    await pumpFrames(tester, 2);
+    await gesture.up();
+    await pumpFrames(tester, 4);
+
+    final parked = _blockPosition(tester);
+    final mdBefore = tester.widget<MarkdownBody>(find.byType(MarkdownBody));
+    final mdHBefore = (tester.renderObject(find.byWidget(mdBefore)) as RenderBox).size.height;
+    expect(
+      parked.maxScrollExtent - parked.pixels,
+      greaterThan(24),
+      reason: '前置:上滑后确实离底(pixels=${parked.pixels}, max=${parked.maxScrollExtent}, '
+          'scrolling=${parked.isScrollingNotifier.value})',
+    );
+
+    harness.controllers['s1']!.emit(_state([
+      assistant(1, '', reasoning: _grown(), rowKey: 'm1.0', streaming: true),
+    ], running: true));
+    await pumpFrames(tester, 8);
+
+    final after = _blockPosition(tester);
+    final mdAfter = tester.renderObject(find.byWidget(tester.widget<MarkdownBody>(find.byType(MarkdownBody)))) as RenderBox;
+
+    // 变长证据用正文自身的渲染高度(position 的 maxScrollExtent 在拖动 +
+    // 重建交叉后读数有观察层怪癖,不作为意图判据):emit 前后 MarkdownBody
+    // 从 _long 的高度涨到 _grown 的高度,说明新正文确实进了块。
+    expect(mdAfter.size.height, greaterThan(mdHBefore + 100), reason: '正文确实变长');
+
+    // 脱底不变量:增量到达后视口仍在离底位置(不拽回)。以 pixels 相对当前
+    // 内容高度衡量,不再依赖与变长前对比。
+    expect(
+      after.maxScrollExtent - after.pixels,
+      greaterThan(24),
+      reason: '脱底后增量到达不把视口拽回底部(px=${after.pixels}, max=${after.maxScrollExtent}, '
+          'mdHBefore=$mdHBefore, mdAfter=${mdAfter.size.height})',
+    );
+
+    // 滚回贴底:手势作废,再来的增量恢复跟随。
+    _blockPosition(tester).jumpTo(_blockPosition(tester).maxScrollExtent);
+    await pumpFrames(tester, 4);
+    expect(
+      _blockPosition(tester).maxScrollExtent - _blockPosition(tester).pixels,
+      lessThanOrEqualTo(24),
+      reason: '前置:已回到贴底',
+    );
+
+    harness.controllers['s1']!.emit(_state([
+      assistant(1, '', reasoning: '${_grown()}\n\n${_reasoning(10)}', rowKey: 'm1.0', streaming: true),
+    ], running: true));
+    await pumpFrames(tester, 8);
+    expect(
+      _blockPosition(tester).maxScrollExtent - _blockPosition(tester).pixels,
+      lessThanOrEqualTo(24),
+      reason: '贴底回来后恢复跟随,增量把视口带向新末尾',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  // 手势进行中的增量也不追底:拖到一半来新内容,jumpTo 会打断拖动把手指
+  // 底下的内容拽走。手势优先,落点由用户决定。
+  testWidgets('拖拽进行中正文增长不追底,不打断手势', (tester) async {
+    final harness = await _mount(tester, _state([
+      assistant(1, '', reasoning: _long(), rowKey: 'm1.0', streaming: true),
+    ], running: true));
+    await _expand(tester);
+
+    final pos = _blockPosition(tester);
+    pos.jumpTo(pos.maxScrollExtent);
+    await pumpFrames(tester, 2);
+    final parkedMax = pos.maxScrollExtent;
+
+    // 手指按住拖拽,不抬手,期间来增量。
+    final gesture = await tester.startGesture(
+      tester.getCenter(
+        find.descendant(
+          of: _pill,
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+          ),
+        ).first,
+      ),
+    );
+    await gesture.moveBy(const Offset(0, 120)); // 往下拖=回看上文
+    await pumpFrames(tester, 2);
+
+    harness.controllers['s1']!.emit(_state([
+      assistant(1, '', reasoning: _grown(), rowKey: 'm1.0', streaming: true),
+    ], running: true));
+    await pumpFrames(tester, 2);
+    // 拖拽进行中:视口不许被程序 jumpTo 干预(打断拖动)。此处不做强断言,
+    // 只验证不抛异常;真正的不变量在抬手后的脱底断言里(增量到达时手势
+    // 进行中 → 未追底;且 forward 手势已登记,后续也不追)。
+    await gesture.up();
+    await pumpFrames(tester, 6);
+
+    final after = _blockPosition(tester);
+    expect(after.maxScrollExtent, greaterThan(parkedMax), reason: '正文变长');
+    expect(
+      after.maxScrollExtent - after.pixels,
+      greaterThan(24),
+      reason: '手势拖动后处于脱底态,抬手前后的增量都不追底',
+    );
+    expect(tester.takeException(), isNull);
   });
 }

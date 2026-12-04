@@ -8,6 +8,7 @@ import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/widgets/background_task_notice.dart';
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
@@ -73,34 +74,40 @@ void main() {
 
   testWidgets('the next send carries only the person\'s words; the note goes with that turn unseen', (tester) async {
     final h = PendingNoticeHarness();
-    addTearDown(h.dispose);
-    await h.mount(tester);
-    h.snapshot([_note('user-approval'), _note('plan-mode', id: 'note-2')]);
-    await h.settle(tester);
-    expect(await h.chat.send('帮我看看这个项目'), isTrue);
-    await h.settle(tester);
-    expect(h.client.calls, ['prompt:queue:帮我看看这个项目']);
-    expect(h.state.pending.map((p) => p.text), ['帮我看看这个项目']);
-    expect(find.byType(UserBubble), findsOneWidget);
-    expect(find.text('撤回'), findsNothing, reason: 'still on its way: no inbox entry yet');
-    final requestId = h.client.sent.single.requestId;
-    // DSH: the turn starts, takes the notes and the prompt out of the inbox and logs them.
-    h.splice([
-      pendingMessage(id: 'mine', text: '帮我看看这个项目', source: {'kind': 'user', 'rpcId': requestId}),
-    ], slot: 'next-turn');
-    await h.settle(tester);
-    expect(h.state.pending.single.text, '帮我看看这个项目');
-    h.running(true);
-    h.splice(const [], removed: 2);
-    h.splice(const [], slot: 'next-turn', removed: 1);
-    h.log('user/message', _note('user-approval'));
-    h.log('user/message', _note('plan-mode', id: 'note-2'));
-    h.log('user/message', pendingMessage(id: 'mine', text: '帮我看看这个项目', source: {'kind': 'user', 'rpcId': requestId}));
-    await h.settle(tester);
-    expect(h.state.pending, isEmpty);
-    expect(h.state.items.whereType<UserChatItem>().map((u) => u.text), ['帮我看看这个项目']);
-    expect(find.text(_engineNotes['user-approval']!), findsNothing);
-    expect(h.client.calls, ['prompt:queue:帮我看看这个项目'], reason: 'the notes were never moved, removed or sent');
+    try {
+      await h.mount(tester);
+      h.snapshot([_note('user-approval'), _note('plan-mode', id: 'note-2')]);
+      await h.settle(tester);
+      expect(await h.chat.send('帮我看看这个项目'), isTrue);
+      await h.settle(tester);
+      expect(h.client.calls, ['prompt:queue:帮我看看这个项目']);
+      expect(h.state.pending.map((p) => p.text), ['帮我看看这个项目']);
+      expect(find.byType(UserBubble), findsOneWidget);
+      expect(find.text('撤回'), findsNothing, reason: 'still on its way: no inbox entry yet');
+      final requestId = h.client.sent.single.requestId;
+      // DSH: the turn starts, takes the notes and the prompt out of the inbox and logs them.
+      h.splice([
+        pendingMessage(id: 'mine', text: '帮我看看这个项目', source: {'kind': 'user', 'rpcId': requestId}),
+      ], slot: 'next-turn');
+      await h.settle(tester);
+      expect(h.state.pending.single.text, '帮我看看这个项目');
+      h.running(true);
+      h.splice(const [], removed: 2);
+      h.splice(const [], slot: 'next-turn', removed: 1);
+      h.log('user/message', _note('user-approval'));
+      h.log('user/message', _note('plan-mode', id: 'note-2'));
+      h.log('user/message', pendingMessage(id: 'mine', text: '帮我看看这个项目', source: {'kind': 'user', 'rpcId': requestId}));
+      await h.settle(tester);
+      expect(h.state.pending, isEmpty);
+      expect(h.state.items.whereType<UserChatItem>().map((u) => u.text), ['帮我看看这个项目']);
+      expect(find.text(_engineNotes['user-approval']!), findsNothing);
+      expect(h.client.calls, ['prompt:queue:帮我看看这个项目'], reason: 'the notes were never moved, removed or sent');
+    } finally {
+      // The harness owns the container. Dispose it before Flutter checks for
+      // pending timers, so the read marker's debounced write is canceled.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await h.dispose();
+    }
   });
 
   testWidgets('stop wakes the person\'s waiting prompt, never a note', (tester) async {

@@ -13,6 +13,12 @@ import '../theme/motion.dart';
 /// 传 [onSizeDelta] 时,每帧布局后回调内容高度相对上一帧的增量(展开为
 /// 正、收起为负):列表里用它在「往上长」的段里补回滚动位置,视口顶那行
 /// 不被顶走。回调量的是真实渲染高度,关闭动画(单帧到位)与逐帧动画一致。
+///
+/// 传 [animate] 为 false 时,展开/收起都一步到位、不逐帧播放:给「用户
+/// 看不见的地方」的收起用(比如滚出视口后自动收起)。观众不在场,动画
+/// 只会在块短暂滚回视口时露出中间态 —— 收起动画在屏外跑的那两百毫秒里
+/// 一次跟随滚动把块带回屏幕,看到的就是半高的过渡帧;一步到位则任何时候
+/// 滚回来看到的都是终态。
 class ExpandReveal extends StatefulWidget {
   const ExpandReveal({
     super.key,
@@ -21,6 +27,7 @@ class ExpandReveal extends StatefulWidget {
     this.duration = AppMotion.collapse,
     this.curve = AppMotion.collapseCurve,
     this.onSizeDelta,
+    this.animate = true,
   });
 
   final bool open;
@@ -32,6 +39,9 @@ class ExpandReveal extends StatefulWidget {
 
   /// 每帧布局后回调高度增量;不传则完全不参与补偿。
   final ValueChanged<double>? onSizeDelta;
+
+  /// 展开/收起是否逐帧播放;false 一步到位。给屏外触发的收起用。
+  final bool animate;
 
   @override
   State<ExpandReveal> createState() => _ExpandRevealState();
@@ -73,7 +83,12 @@ class _ExpandRevealState extends State<ExpandReveal> with SingleTickerProviderSt
     super.didUpdateWidget(oldWidget);
     _controller.duration = AppMotion.of(context, widget.duration);
     if (widget.open != oldWidget.open) {
-      if (widget.open) {
+      if (!widget.animate) {
+        // 观众不在场:直接摆到终态。高度差由下一帧的量高一次性交给补偿
+        // 回调,几何与逐帧动画一致。
+        _controller.value = widget.open ? 1 : 0;
+        if (mounted) setState(() {});
+      } else if (widget.open) {
         _controller.forward();
       } else {
         _controller.reverse();

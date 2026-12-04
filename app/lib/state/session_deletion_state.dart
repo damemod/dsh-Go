@@ -8,6 +8,7 @@ import 'artifact_files.dart' show imageSnapshotHost;
 import 'chat_state.dart' show chatProvider;
 import 'composer_quote.dart';
 import 'connection_state.dart';
+import 'chat_read_state.dart';
 import 'draft_store.dart';
 import 'drawer_view_state.dart';
 import 'hosts_state.dart';
@@ -171,6 +172,7 @@ class SessionDeletionController extends Notifier<bool> {
           deleted.add(id);
           ref.read(readListCacheProvider).invalidateKind(ReadListKind.sessions, identity);
           ref.read(draftStoreProvider.notifier).forget(id);
+          ref.read(chatReadProvider.notifier).forget(id);
           if (!owned()) break;
           ref.read(composerQuoteProvider.notifier).clear(id);
           if (!owned()) break;
